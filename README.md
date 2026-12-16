@@ -31,7 +31,7 @@ Most Markdown apps launch a heavyweight browser runtime that stalls opening a 40
 
 | What matters | Measured baseline / posture |
 | --- | --- |
-| **500 KB Markdown render** | **~36 ms** full `goldmark` + `chroma/v2` + `bluemonday` pass (`< 50 ms` hard gate) |
+| **500 KB Markdown render** | **~35 ms** full `goldmark` + `chroma/v2` + `bluemonday` pass (`< 50 ms` hard gate) |
 | **Preview scroll geometry** | **0 px** `scrollHeight` drift across full documents; scrollbar drags track 1:1 |
 | **Untrusted outbound traffic** | **0 bytes** — zero analytics, zero CDNs, remote images blocked by default |
 | **Live Split editing** | Coalesced 16 ms / 48 ms edits + slim incremental IPC (`<= 64` changed blocks) |
@@ -39,11 +39,13 @@ Most Markdown apps launch a heavyweight browser runtime that stalls opening a 40
 
 ### Core Capabilities
 
-- **Read, Split, and Write modes:** Switch with `Cmd/Ctrl+1/2/3`, toggle the collapsible TOC outline (`Cmd/Ctrl+\`), and configure independent **Static / Fluid** widths for Viewer and Editor (`Alt+W`).
+- **Read, Split, Write & Focus modes:** Switch with `Cmd/Ctrl+1/2/3`, enter distraction-free **Focus Mode** for reading or writing (`Cmd/Ctrl+Shift+F` or the top-bar focus toggle), resize the hierarchical `H1`–`H6` TOC outline (`Cmd/Ctrl+\`), and configure independent **Static / Fluid** widths for Viewer and Editor (`Alt+W`).
+- **Adaptive multi-tab bar, Recent Files & Plain-Text mode:** Single-tab windows keep chrome on one compact row; opening 2+ tabs reveals a full-width slim tab bar with `Cmd/Ctrl+Shift+[/]` / `Ctrl+Tab` cycling and a filterable **All Open Tabs** switcher. Quickly reopen your last 10 **Recent Files** (`Cmd/Ctrl+Shift+O`), drop `.md` or `.txt` files directly onto the window, and edit plain text (`.txt`, `.text`, `.log`, UTF-8 files) without Markdown rendering.
+- **Image lightbox & Keyboard Shortcuts menu:** Click any standalone Markdown image for aspect-ratio-preserving zoom fitted to the window (`Esc`, `←`/`→`), and press `Cmd/Ctrl+/` (or **Help → Keyboard Shortcuts**) for the OS-aware shortcut reference modal.
 - **Four WCAG 2.2 AA themes + custom JSON:** Ships with `Alabaster`, `Charcoal`, `Sepia`, and `High Contrast`, plus live-reloaded custom themes under `<UserConfigDir>/downright/themes/`.
-- **Offline Markdown extensions (toggleable in Settings):** YAML frontmatter cards, GitHub callouts, bundled offline KaTeX math, strict-sandbox Mermaid SVG diagrams, escaped vs. strictly sanitized raw HTML, and print/HTML export.
+- **Offline Markdown extensions, smart export & native print:** YAML frontmatter cards, GitHub callouts, bundled offline KaTeX math, strict-sandbox Mermaid SVG diagrams, escaped vs. strictly sanitized raw HTML, smart standalone `.html` export naming (`<name>.html`), and black-on-white native OS printing (`Cmd/Ctrl+P`).
 - **One-click OS `.md` takeover:** Inspect and register default handler associations for `.md`, `.markdown`, `.mdown`, and `.mkd` on macOS, Linux, and Windows inside Settings.
-- **Safe-by-default atomic saves:** Writes to a sibling temp file, flushes with `fsync`, preserves original permissions and LF/CRLF line endings, and alerts on external disk edits via `fsnotify`.
+- **Safe-by-default atomic saves & unsaved-changes guard:** Writes to a sibling temp file, flushes with `fsync`, persists crash-recovery `.swap.json` on a debounced background schedule (`2 s` / `5 s`), alerts on external disk edits via `fsnotify`, and prompts before closing or quitting with unsaved changes.
 
 ---
 
@@ -55,6 +57,10 @@ Most Markdown apps launch a heavyweight browser runtime that stalls opening a 40
 
 <p align="center">
   <img src="site/img/shot-split-dark.png" width="900" alt="Downright Split mode in Charcoal dark theme">
+</p>
+
+<p align="center">
+  <img src="site/img/shot-focus-light.png" width="900" alt="Downright Focus Mode in Editorial Alabaster hiding surrounding chrome for distraction-free reading and writing">
 </p>
 
 ---

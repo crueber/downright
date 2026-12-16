@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { clearDomHighlights, highlightDomMatches } from '../lib/previewEngine';
-  import type { RenderResult } from '../lib/types';
+  import type { LightboxImage, RenderResult } from '../lib/types';
 
   interface Props {
     tabId: string;
@@ -14,6 +14,7 @@
     onActiveHeadingChange: (headingId: string) => void;
     onScroll?: (info: { scrollTop: number; maxScroll: number; topLine: number }) => void;
     onOpenExternalUrl: (url: string) => void;
+    onOpenImage?: (images: LightboxImage[], index: number) => void;
   }
 
   let {
@@ -26,7 +27,8 @@
     flexStyle = '',
     onActiveHeadingChange,
     onScroll,
-    onOpenExternalUrl
+    onOpenExternalUrl,
+    onOpenImage
   }: Props = $props();
 
   let paneEl: HTMLElement | undefined = $state();
@@ -421,22 +423,49 @@
   function handleClick(ev: MouseEvent): void {
     const target = ev.target as HTMLElement | null;
     const link = target?.closest('a');
-    if (!link) return;
+    if (link) {
+      const href = link.getAttribute('href') || '';
+      if (href.startsWith('#')) {
+        const id = href.slice(1);
+        const dest = proseEl?.querySelector<HTMLElement>(`#${CSS.escape(id)}`) ?? document.getElementById(id);
+        if (dest) {
+          ev.preventDefault();
+          dest.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        return;
+      }
 
-    const href = link.getAttribute('href') || '';
-    if (href.startsWith('#')) {
-      const id = href.slice(1);
-      const dest = proseEl?.querySelector<HTMLElement>(`#${CSS.escape(id)}`) ?? document.getElementById(id);
-      if (dest) {
-        ev.preventDefault();
-        dest.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      ev.preventDefault();
+      if (href && href !== '#blocked-unsafe-scheme') {
+        onOpenExternalUrl(href);
       }
       return;
     }
 
-    ev.preventDefault();
-    if (href && href !== '#blocked-unsafe-scheme') {
-      onOpenExternalUrl(href);
+    const img = target?.closest('img');
+    if (img && proseEl?.contains(img)) {
+      const clickedSrc = img.currentSrc || img.getAttribute('src') || '';
+      if (!clickedSrc || (img.complete && img.naturalWidth === 0)) {
+        return;
+      }
+      const allImgs = Array.from(proseEl.querySelectorAll<HTMLImageElement>('img')).filter((el) => {
+        if (el.closest('a')) return false;
+        const s = el.currentSrc || el.getAttribute('src') || '';
+        if (!s) return false;
+        if (el.complete && el.naturalWidth === 0) return false;
+        return true;
+      });
+      const clickedIdx = allImgs.indexOf(img);
+      if (clickedIdx === -1) return;
+      const gallery: LightboxImage[] = allImgs.map((el) => ({
+        src: el.currentSrc || el.getAttribute('src') || '',
+        alt: el.getAttribute('alt') || '',
+        title: el.getAttribute('title') || '',
+        naturalWidth: el.naturalWidth || 0,
+        naturalHeight: el.naturalHeight || 0
+      }));
+      ev.preventDefault();
+      onOpenImage?.(gallery, clickedIdx);
     }
   }
 

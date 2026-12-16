@@ -326,6 +326,28 @@ func TestApplicationMenuAndTabKeyBindings(t *testing.T) {
 	}
 }
 
+func TestViewFocusAndHelpShortcutsMenuItems(t *testing.T) {
+	menu := application.NewMenu()
+	viewMenu := menu.AddSubmenu("View")
+	helpMenu := menu.AddSubmenu("Help")
+
+	var emitted []string
+	emit := func(action string) {
+		emitted = append(emitted, action)
+	}
+	addViewFocusMenuItem(viewMenu, emit)
+	addHelpMenuItems(helpMenu, emit)
+
+	focusItem := menu.FindByLabel("Focus Mode")
+	if focusItem == nil {
+		t.Fatal("expected View menu item \"Focus Mode\" to be registered")
+	}
+	shortcutsItem := menu.FindByLabel("Keyboard Shortcuts")
+	if shortcutsItem == nil {
+		t.Fatal("expected Help menu item \"Keyboard Shortcuts\" to be registered")
+	}
+}
+
 func TestDefaultExportHTMLFilename(t *testing.T) {
 	cases := []struct {
 		path  string

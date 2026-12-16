@@ -3,10 +3,12 @@
   import ConflictBanner from './components/ConflictBanner.svelte';
   import EditorPane from './components/EditorPane.svelte';
   import FindBar from './components/FindBar.svelte';
+  import ImageLightbox from './components/ImageLightbox.svelte';
   import OpenTabsPopover from './components/OpenTabsPopover.svelte';
   import PreviewPane from './components/PreviewPane.svelte';
   import RecentFilesPopover from './components/RecentFilesPopover.svelte';
   import SettingsSheet from './components/SettingsSheet.svelte';
+  import ShortcutsModal from './components/ShortcutsModal.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import TabBar from './components/TabBar.svelte';
   import ThemePopover from './components/ThemePopover.svelte';
@@ -15,6 +17,7 @@
   import UnsavedChangesModal from './components/UnsavedChangesModal.svelte';
   import UpdateBanner from './components/UpdateBanner.svelte';
   import { bridge, classifyFileNameAndBytes, formatUnsupportedDropNotice } from './lib/bridge';
+  import { formatShortcutCompact, isMacPlatform } from './lib/shortcuts';
   import { BUILTIN_THEMES, DEFAULT_SETTINGS, applyTheme, applyTypographyAndWidth } from './lib/theme';
   import type {
     CloseConfirmRequest,
@@ -22,6 +25,7 @@
     DirtyDocSummary,
     DocStats,
     FileAssocStatus,
+    LightboxState,
     MarkdownSettings,
     MenuActionType,
     RecentFile,
@@ -37,13 +41,16 @@
   let activeTabId = $state('');
   let mode = $state<ViewMode>('viewer');
   let tocOpen = $state(false);
+  let focusMode = $state(false);
   let settingsOpen = $state(false);
+  let shortcutsOpen = $state(false);
   let themeMenuOpen = $state(false);
   let recentOpen = $state(false);
   let openTabsOpen = $state(false);
   let recentFiles = $state<RecentFile[]>([]);
   let recentError = $state('');
   let findOpen = $state(false);
+  let lightbox = $state<LightboxState | null>(null);
   let findQuery = $state('');
   let findActiveIdx = $state(0);
   let findTotal = $state(0);
@@ -295,6 +302,58 @@
 
   let lastTabCycleAt = 0;
   let lastTabCycleSource: 'menu' | 'keydown' | null = null;
+  type ToggleSource = 'ui' | 'menu' | 'keydown';
+  const focusToggleGate: { at: number; source: ToggleSource | null } = { at: 0, source: null };
+  const shortcutsToggleGate: { at: number; source: ToggleSource | null } = { at: 0, source: null };
+
+  const isMac = isMacPlatform();
+  const focusShortcutLabel = formatShortcutCompact(['Mod', 'Shift', 'F'], isMac);
+
+  function shouldSkipCrossSourceToggle(
+    gate: { at: number; source: ToggleSource | null },
+    source: ToggleSource
+  ): boolean {
+    const now = Date.now();
+    if (source !== 'ui' && gate.source && gate.source !== source && now - gate.at < 80) {
+      return true;
+    }
+    gate.at = now;
+    gate.source = source;
+    return false;
+  }
+
+  function setFocusMode(next: boolean): void {
+    focusMode = next;
+    if (next) {
+      recentOpen = false;
+      themeMenuOpen = false;
+      openTabsOpen = false;
+    }
+    requestAnimationFrame(() => {
+      editorComp?.requestMeasure();
+      if (next && effectiveMode === 'editor') {
+        editorComp?.focus();
+      }
+    });
+  }
+
+  function toggleFocusMode(source: ToggleSource = 'ui'): void {
+    if (shouldSkipCrossSourceToggle(focusToggleGate, source)) return;
+    setFocusMode(!focusMode);
+  }
+
+  function toggleShortcutsModal(source: ToggleSource = 'ui'): void {
+    if (unsavedPrompt || lightbox) return;
+    if (shouldSkipCrossSourceToggle(shortcutsToggleGate, source)) return;
+    const next = !shortcutsOpen;
+    if (next) {
+      settingsOpen = false;
+      recentOpen = false;
+      themeMenuOpen = false;
+      openTabsOpen = false;
+    }
+    shortcutsOpen = next;
+  }
 
   $effect(() => {
     if (!hasTabBar && openTabsOpen) {
@@ -310,6 +369,7 @@
   const effectiveTocWidth = $derived(clampTocWidth(tocWidth, workspaceWidth));
 
   function selectTab(id: string): void {
+    lightbox = null;
     activeTabId = id;
     tabSwitchGuardUntil = Date.now() + 260;
     syncLockOwner = null;
@@ -908,6 +968,12 @@
       case 'toggle-width':
         toggleWidthContextual();
         break;
+      case 'toggle-focus':
+        toggleFocusMode('menu');
+        break;
+      case 'toggle-shortcuts':
+        toggleShortcutsModal('menu');
+        break;
       case 'mode-viewer':
         setMode('viewer');
         break;
@@ -924,6 +990,7 @@
         handlePrint();
         break;
       case 'settings':
+        if (!settingsOpen) shortcutsOpen = false;
         settingsOpen = !settingsOpen;
         break;
     }
@@ -1012,6 +1079,33 @@
       return;
     }
 
+    if (lightbox) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        lightbox = null;
+        return;
+      }
+      if (ev.key === 'ArrowLeft' && lightbox.images.length > 1) {
+        ev.preventDefault();
+        lightbox = {
+          ...lightbox,
+          index: (lightbox.index - 1 + lightbox.images.length) % lightbox.images.length
+        };
+        return;
+      }
+      if (ev.key === 'ArrowRight' && lightbox.images.length > 1) {
+        ev.preventDefault();
+        lightbox = {
+          ...lightbox,
+          index: (lightbox.index + 1) % lightbox.images.length
+        };
+        return;
+      }
+      if (ev.key !== 'Tab') {
+        return;
+      }
+    }
+
     if (ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === 'Tab') {
       ev.preventDefault();
       cycleTab(ev.shiftKey ? -1 : 1, 'keydown');
@@ -1050,13 +1144,24 @@
         if (!isPlainText) tocOpen = !tocOpen;
         return;
       }
-      if (ev.key.toLowerCase() === 'f') {
+      if (ev.key === '/' || (!ev.shiftKey && ev.code === 'Slash')) {
+        ev.preventDefault();
+        toggleShortcutsModal('keydown');
+        return;
+      }
+      if (ev.shiftKey && ev.key.toLowerCase() === 'f') {
+        ev.preventDefault();
+        toggleFocusMode('keydown');
+        return;
+      }
+      if (!ev.shiftKey && ev.key.toLowerCase() === 'f') {
         ev.preventDefault();
         openFind();
         return;
       }
       if (ev.key === ',') {
         ev.preventDefault();
+        if (!settingsOpen) shortcutsOpen = false;
         settingsOpen = !settingsOpen;
         return;
       }
@@ -1074,7 +1179,7 @@
         void saveActiveTab(ev.shiftKey);
         return;
       }
-      if (ev.key.toLowerCase() === 'n') {
+      if (!ev.shiftKey && ev.key.toLowerCase() === 'n') {
         ev.preventDefault();
         void createNewTab();
         return;
@@ -1100,7 +1205,10 @@
     }
 
     if (ev.key === 'Escape') {
-      if (settingsOpen) {
+      if (shortcutsOpen) {
+        ev.preventDefault();
+        shortcutsOpen = false;
+      } else if (settingsOpen) {
         settingsOpen = false;
       } else if (openTabsOpen) {
         openTabsOpen = false;
@@ -1112,6 +1220,9 @@
         closeFind();
       } else if (dropNotice) {
         dismissDropNotice();
+      } else if (focusMode && !ev.defaultPrevented && !ev.isComposing) {
+        ev.preventDefault();
+        setFocusMode(false);
       }
     }
   }
@@ -1262,7 +1373,9 @@
 <div
   class="app-shell"
   class:has-tabbar={hasTabBar}
+  class:is-focus-mode={focusMode}
   class:is-drag-over={isBrowserDragOver}
+  data-focus={focusMode ? 'true' : 'false'}
   data-file-drop-target
   role="presentation"
   ondragenter={handleShellDragEnter}
@@ -1283,6 +1396,7 @@
     recentCount={recentFiles.length}
     {activeTheme}
     {isFluidActive}
+    {focusMode}
     {widthTooltip}
     {readProgressPct}
     onCloseTab={(id) => void requestCloseTab(id)}
@@ -1295,6 +1409,7 @@
     }}
     onToggleFind={() => (findOpen ? closeFind() : openFind())}
     onToggleWidth={toggleWidthContextual}
+    onToggleFocus={() => toggleFocusMode('ui')}
     onToggleThemeMenu={() => {
       recentOpen = false;
       openTabsOpen = false;
@@ -1440,6 +1555,9 @@
         onActiveHeadingChange={(id) => (activeHeadingId = id)}
         onScroll={handlePreviewScroll}
         onOpenExternalUrl={(url) => void bridge.openExternalUrl(url)}
+        onOpenImage={(images, index) => {
+          lightbox = { images, index };
+        }}
       />
     </main>
   </div>
@@ -1461,6 +1579,26 @@
       </div>
     </div>
   </div>
+
+  {#if focusMode}
+    {#if effectiveMode !== 'editor'}
+      <div class="focus-progress-track" aria-hidden="true">
+        <div class="read-progress-fill" style={`width: ${readProgressPct.toFixed(1)}%`}></div>
+      </div>
+    {/if}
+    <div class="focus-hud" class:has-find={findOpen}>
+      <button
+        type="button"
+        class="focus-exit-pill"
+        id="btn-exit-focus"
+        aria-label="Exit focus mode"
+        title={`Exit focus mode (${focusShortcutLabel} or Esc)`}
+        onclick={() => setFocusMode(false)}
+      >
+        Exit Focus
+      </button>
+    </div>
+  {/if}
 </div>
 
 <ThemePopover
@@ -1504,7 +1642,28 @@
   onCheckUpdates={() => void handleCheckUpdates()}
   onInstallUpdate={() => void handleInstallUpdate()}
   onOpenStressDoc={() => void openStressDoc()}
+  onOpenShortcuts={() => {
+    settingsOpen = false;
+    shortcutsOpen = true;
+  }}
   onClose={() => (settingsOpen = false)}
+/>
+
+<ShortcutsModal
+  open={shortcutsOpen}
+  onClose={() => (shortcutsOpen = false)}
+/>
+
+<ImageLightbox
+  open={lightbox !== null}
+  images={lightbox?.images ?? []}
+  index={lightbox?.index ?? 0}
+  onNavigate={(nextIdx) => {
+    if (lightbox) {
+      lightbox = { ...lightbox, index: nextIdx };
+    }
+  }}
+  onClose={() => (lightbox = null)}
 />
 
 <UnsavedChangesModal

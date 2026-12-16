@@ -105,6 +105,18 @@
           >
             Charcoal Dark Split
           </button>
+          <button
+            type="button"
+            class="shot-tab"
+            role="tab"
+            aria-selected="false"
+            tabindex="-1"
+            data-shot-src="img/shot-focus-light.png"
+            data-shot-alt="Downright Focus Mode in Editorial Alabaster hiding toolbars, tab bar, outline, and status bar for distraction-free reading and writing"
+            data-shot-caption="Focus Mode — Hides chrome and outlines cleanly while keeping reading progress, Find, and Esc exit one key away."
+          >
+            Focus Mode
+          </button>
         </div>
 
         <figure class="hero-frame">
@@ -133,7 +145,7 @@
 
         <div class="metrics-grid">
           <article class="metric-card">
-            <div class="metric-val">~36 ms</div>
+            <div class="metric-val">~35 ms</div>
             <div class="metric-label">500 KB Render Gate</div>
             <div class="metric-note">Full goldmark + chroma + bluemonday pass verified via <code>make bench</code> (&lt; 50 ms budget).</div>
           </article>
@@ -166,16 +178,24 @@
 
         <div class="cards-grid">
           <article class="feature-card">
-            <h3>Read, Split &amp; Write Modes</h3>
-            <p>Switch cleanly between distraction-free reading, CodeMirror 6 editing, and cursor-synced live Split view with independent Static or Fluid column widths.</p>
+            <h3>Read, Split, Write &amp; Focus Modes</h3>
+            <p>Switch cleanly between reading, CodeMirror 6 editing, cursor-synced Split view, and distraction-free Focus Mode (<code>Cmd/Ctrl+Shift+F</code>) with independent Static or Fluid widths.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Adaptive Tabs, Recent Files &amp; Plain Text</h3>
+            <p>Single-tab simplicity scales to a full-width multi-tab bar with quick-switcher search, last-10 Recent Files (<code>Cmd/Ctrl+Shift+O</code>), drag-and-drop opening, and clean <code>.txt</code> editing.</p>
           </article>
           <article class="feature-card">
             <h3>Incremental Block Patching</h3>
             <p>Single-flight coalesced updates hash AST blocks with FNV-1a and stream only modified block HTML over IPC so even 400 KB documents update instantaneously.</p>
           </article>
           <article class="feature-card">
-            <h3>Offline KaTeX &amp; Mermaid</h3>
-            <p>Bundled KaTeX math fonts and strict-sandbox Mermaid SVG diagrams hydrate lazily on demand without touching external CDNs.</p>
+            <h3>Resizable Outline, Lightbox &amp; Hotkeys</h3>
+            <p>Resize the hierarchical <code>H1</code>–<code>H6</code> outline rail, click images for aspect-preserving lightbox zoom, and press <code>Cmd/Ctrl+/</code> for the OS-aware shortcut reference modal.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Offline KaTeX, Mermaid &amp; Native Print</h3>
+            <p>Bundled KaTeX math and strict-sandbox Mermaid diagrams hydrate offline, while <code>Cmd/Ctrl+P</code> print and <code>&lt;name&gt;.html</code> export emit crisp paper typography.</p>
           </article>
           <article class="feature-card">
             <h3>One-Click <code>.md</code> Takeover</h3>
@@ -186,8 +206,12 @@
             <p>Untrusted HTML is escaped by default (or constrained to a strict sanitized subset), local image assets are directory-confined, and updates verify Ed25519 + SHA-256 signatures.</p>
           </article>
           <article class="feature-card">
-            <h3>Atomic Saves &amp; Conflict Guard</h3>
-            <p>Saves write to a sibling temp file, flush with <code>fsync</code>, preserve file modes and LF/CRLF endings, and warn via <code>fsnotify</code> when external edits land on disk.</p>
+            <h3>Atomic Saves &amp; Unsaved Guard</h3>
+            <p>Saves flush via temp-file + <code>fsync</code> + rename, crash recovery debounces writes off the typing path, <code>fsnotify</code> alerts on external edits, and dirty tabs prompt before close.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Unified Desktop &amp; CLI</h3>
+            <p>Open files, pipe <code>stdin</code>, export standalone HTML, audit document security metrics, manage themes, and verify updates through the same Go operation layer.</p>
           </article>
         </div>
       </div>

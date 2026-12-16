@@ -14,6 +14,7 @@
     recentCount: number;
     activeTheme: ThemeInfo;
     isFluidActive: boolean;
+    focusMode: boolean;
     widthTooltip: string;
     readProgressPct: number;
     onCloseTab: (id: string) => void;
@@ -24,6 +25,7 @@
     onToggleToc: () => void;
     onToggleFind: () => void;
     onToggleWidth: () => void;
+    onToggleFocus: () => void;
     onToggleThemeMenu: () => void;
     onExportHtml: () => void;
     onPrint: () => void;
@@ -43,6 +45,7 @@
     recentCount,
     activeTheme,
     isFluidActive,
+    focusMode,
     widthTooltip,
     readProgressPct,
     onCloseTab,
@@ -53,6 +56,7 @@
     onToggleToc,
     onToggleFind,
     onToggleWidth,
+    onToggleFocus,
     onToggleThemeMenu,
     onExportHtml,
     onPrint,
@@ -212,6 +216,25 @@
           <line x1="4" y1="5" x2="4" y2="19" /><line x1="20" y1="5" x2="20" y2="19" />
           <polyline points="9 9 6 12 9 15" /><polyline points="15 9 18 12 15 15" />
           <line x1="6.5" y1="12" x2="17.5" y2="12" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="icon-btn"
+        class:is-active={focusMode}
+        id="btn-focus"
+        aria-pressed={focusMode}
+        title="Focus mode (⌘/Ctrl+Shift+F)"
+        aria-label="Toggle focus mode"
+        onclick={onToggleFocus}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 9V5a1 1 0 0 1 1-1h4" />
+          <path d="M15 4h4a1 1 0 0 1 1 1v4" />
+          <path d="M20 15v4a1 1 0 0 1-1 1h-4" />
+          <path d="M9 20H5a1 1 0 0 1-1-1v-4" />
+          <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
         </svg>
       </button>
 

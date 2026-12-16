@@ -424,6 +424,12 @@ func buildApplicationMenu(app *application.App, openNewWindow func()) (mainMenu 
 		app.Event.Emit("downright:menu-action", "find")
 	})
 
+	emitMenuAction := func(action string) {
+		if app != nil {
+			app.Event.Emit("downright:menu-action", action)
+		}
+	}
+
 	viewMenu := menu.AddSubmenu("View")
 	viewMenu.Add("Read Mode").SetAccelerator("CmdOrCtrl+1").OnClick(func(_ *application.Context) {
 		app.Event.Emit("downright:menu-action", "mode-viewer")
@@ -441,20 +447,42 @@ func buildApplicationMenu(app *application.App, openNewWindow func()) (mainMenu 
 	viewMenu.Add("Toggle Fluid / Static Width").SetAccelerator("Alt+W").OnClick(func(_ *application.Context) {
 		app.Event.Emit("downright:menu-action", "toggle-width")
 	})
+	addViewFocusMenuItem(viewMenu, emitMenuAction)
 	viewMenu.AddSeparator()
 	viewMenu.AddRole(application.ToggleFullscreen)
 
 	windowMenu := menu.AddSubmenu("Window")
-	addWindowNavigationMenuItems(windowMenu, func(action string) {
-		if app != nil {
-			app.Event.Emit("downright:menu-action", action)
-		}
-	})
+	addWindowNavigationMenuItems(windowMenu, emitMenuAction)
 	windowMenu.AddSeparator()
 	windowMenu.AddRole(application.Minimise)
 	windowMenu.AddRole(application.Zoom)
 
+	helpMenu := menu.AddSubmenu("Help")
+	addHelpMenuItems(helpMenu, emitMenuAction)
+
 	return menu, recentMenu
+}
+
+func addViewFocusMenuItem(viewMenu *application.Menu, emit func(action string)) {
+	if viewMenu == nil {
+		return
+	}
+	viewMenu.Add("Focus Mode").SetAccelerator("CmdOrCtrl+Shift+F").OnClick(func(_ *application.Context) {
+		if emit != nil {
+			emit("toggle-focus")
+		}
+	})
+}
+
+func addHelpMenuItems(helpMenu *application.Menu, emit func(action string)) {
+	if helpMenu == nil {
+		return
+	}
+	helpMenu.Add("Keyboard Shortcuts").SetAccelerator("CmdOrCtrl+/").OnClick(func(_ *application.Context) {
+		if emit != nil {
+			emit("toggle-shortcuts")
+		}
+	})
 }
 
 func addWindowNavigationMenuItems(windowMenu *application.Menu, emit func(action string)) {

@@ -58,7 +58,7 @@ What a shipped web surface must have. Applied to the Downright GitHub Pages mark
 16. [x] **Custom 404 route.** Verified live `https://crueber.github.io/downright/nonexistent` returns HTTP/2 `404` serving `site/404.html`.
 17. [x] **Production link & asset crawl.** Crawled all live links and assets on `https://crueber.github.io/downright/` plus `https://github.com/crueber/downright/releases/latest` (`302` -> `v0.1.0` -> `200`): all pages, assets, and repository links returned HTTP `200`, with zero external CDNs (`obscura --dump assets`), `overflowX: 0`, and zero broken images.
 18. [x] **Weight budget.** Entire `site/` tree enforced under `1.5 MiB` (`1572864` bytes) by `scripts/site-check.sh`.
-19. [x] **Canonical desktop screenshots.** `site/img/shot-split-light.png`, `site/img/shot-read-light.png`, and `site/img/shot-split-dark.png` captured cleanly via Obscura from built `frontend/dist` and shared by both `site/` and `README.md`.
+19. [x] **Canonical desktop screenshots.** `site/img/shot-split-light.png`, `site/img/shot-read-light.png`, `site/img/shot-focus-light.png`, and `site/img/shot-split-dark.png` captured cleanly via Obscura from built `frontend/dist` and shared by both `site/` and `README.md`.
 20. [x] **Single operation layer parity.** Local CLI (`cmd/downright`) calls `internal/ops` identically to the desktop app; static `site/` carries no backend state.
 
 ## Launch gate

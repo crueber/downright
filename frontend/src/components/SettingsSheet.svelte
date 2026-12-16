@@ -15,6 +15,7 @@
     onCheckUpdates: () => void;
     onInstallUpdate: () => void;
     onOpenStressDoc: () => void;
+    onOpenShortcuts: () => void;
     onClose: () => void;
   }
 
@@ -31,6 +32,7 @@
     onCheckUpdates,
     onInstallUpdate,
     onOpenStressDoc,
+    onOpenShortcuts,
     onClose
   }: Props = $props();
 
@@ -501,7 +503,12 @@
     </div>
 
     <div class="sheet-footer">
-      <span>All settings apply live &middot; 100% offline</span>
+      <div class="sheet-footer-left">
+        <span>All settings apply live &middot; 100% offline</span>
+        <button type="button" class="sheet-link-btn" id="btn-settings-shortcuts" onclick={onOpenShortcuts}>
+          Keyboard Shortcuts
+        </button>
+      </div>
       <button type="button" class="sheet-done-btn" id="btn-settings-done" onclick={onClose}>Done</button>
     </div>
   </div>

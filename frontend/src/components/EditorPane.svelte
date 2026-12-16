@@ -50,6 +50,7 @@
   const lineWrapComp = new Compartment();
   const languageComp = new Compartment();
   const tabStates = new Map<string, EditorState>();
+  const editorDefaultKeymap = defaultKeymap.filter((binding) => binding.key !== 'Mod-/');
 
   let currentTabId = '';
   let lastDispatchedContent = '';
@@ -112,7 +113,7 @@
       drawSelection(),
       highlightActiveLine(),
       highlightActiveLineGutter(),
-      keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
+      keymap.of([indentWithTab, ...editorDefaultKeymap, ...historyKeymap]),
       EditorView.updateListener.of((update) => {
         if (!update.docChanged) return;
         const nextText = update.state.doc.toString();

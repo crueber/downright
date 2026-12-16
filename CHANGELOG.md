@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-16
+
+### Added
+- **Image lightbox viewer:** Click any standalone image in rendered Markdown prose to open an aspect-ratio-preserving lightbox fitted cleanly inside the window viewport with caption metadata, natural dimensions, keyboard navigation (`←` / `→` for multi-image documents), and `Esc`/backdrop dismissal (`ImageLightbox`, `PreviewPane`).
+- **Focus mode for reading & writing:** Hide top bar, tab bar, TOC outline + sash, and status bar across Read, Split, Write, and Plain-Text modes via `Cmd/Ctrl+Shift+F`, **View → Focus Mode**, or the top-bar focus button, keeping a 2 px top reading-progress hairline and a quiet hover-reveal `Exit Focus` pill (`Esc` closes overlays/Find first before exiting Focus Mode while restoring outline state).
+- **OS-aware Keyboard Shortcuts modal:** Open a categorized shortcut reference modal (`Cmd+/` on macOS, `Ctrl+/` on Windows/Linux, **Help → Keyboard Shortcuts**, or the **Settings** footer button) with platform-native keycap labels; filtered CodeMirror's `Mod-/` comment binding so `Cmd/Ctrl+/` toggles shortcuts safely without mutating the editor buffer.
+
+### Changed
+- **Documentation & showcase refresh:** Updated `README.md`, static GitHub Pages marketing site (`site/`), `PRODUCT-CHECKLIST.md`, and canonical `1280×720` screenshots (adding Focus Mode) for `v0.2.3`.
+
 ## [0.2.2] - 2026-12-16
 
 ### Fixed

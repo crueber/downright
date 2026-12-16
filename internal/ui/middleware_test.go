@@ -108,6 +108,39 @@ func TestPreviewCSS_InvariantScrollGeometry(t *testing.T) {
 	}
 }
 
+func TestLightboxCSS_NoStretchingAndPrintHidden(t *testing.T) {
+	cssPath := filepath.Join("..", "..", "frontend", "src", "styles", "editorial.css")
+	raw, err := os.ReadFile(cssPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", cssPath, err)
+	}
+	css := string(raw)
+
+	ruleRe := regexp.MustCompile(`(?s)\.lightbox-img\s*\{([^}]*)\}`)
+	matches := ruleRe.FindAllStringSubmatch(css, -1)
+	if len(matches) == 0 {
+		t.Fatalf("expected .lightbox-img rule in editorial.css")
+	}
+	foundBaseRule := false
+	for _, m := range matches {
+		body := m[1]
+		if strings.Contains(body, "width: auto;") &&
+			strings.Contains(body, "height: auto;") &&
+			strings.Contains(body, "object-fit: contain;") {
+			foundBaseRule = true
+			break
+		}
+	}
+	if !foundBaseRule {
+		t.Fatalf("expected a .lightbox-img rule with width: auto;, height: auto;, and object-fit: contain;")
+	}
+
+	printIdx := strings.Index(css, "@media print")
+	if printIdx == -1 || !strings.Contains(css[printIdx:], ".lightbox-backdrop") {
+		t.Fatalf("expected @media print in editorial.css to hide .lightbox-backdrop")
+	}
+}
+
 func TestAppService_RenderDocument_IncrementalSlimPayload(t *testing.T) {
 	tmp := t.TempDir()
 	svc, err := ops.NewService(ops.ServiceOptions{
@@ -222,5 +255,47 @@ func TestSecurityMiddleware_PercentEncodedLocalAssetsEndToEnd(t *testing.T) {
 	handler.ServeHTTP(recBad, httptest.NewRequest(http.MethodGet, badURL, nil))
 	if recBad.Code != http.StatusForbidden {
 		t.Fatalf("encoded traversal returned %d, want 403", recBad.Code)
+	}
+}
+
+func TestFocusModeAndShortcutsCSS_GeometryAndPrint(t *testing.T) {
+	cssPath := filepath.Join("..", "..", "frontend", "src", "styles", "editorial.css")
+	raw, err := os.ReadFile(cssPath)
+	if err != nil {
+		t.Fatalf("read editorial.css: %v", err)
+	}
+	css := string(raw)
+
+	for _, required := range []string{
+		".app-shell.is-focus-mode",
+		".focus-exit-pill",
+		".shortcuts-sheet",
+		".kbd-key",
+	} {
+		if !strings.Contains(css, required) {
+			t.Fatalf("expected %q rule in editorial.css", required)
+		}
+	}
+
+	focusHideRe := regexp.MustCompile(`(?s)\.app-shell\.is-focus-mode\s+\.topbar[^{]*\{([^}]*)\}`)
+	m := focusHideRe.FindStringSubmatch(css)
+	if len(m) != 2 || !strings.Contains(m[1], "display: none;") {
+		t.Fatalf("expected .app-shell.is-focus-mode rule hiding chrome with display: none;")
+	}
+	for _, selector := range []string{".topbar", ".tabbar", ".toc-rail", ".toc-sash", ".statusbar"} {
+		if !strings.Contains(css, ".app-shell.is-focus-mode "+selector) {
+			t.Fatalf("expected .app-shell.is-focus-mode to hide %s", selector)
+		}
+	}
+
+	printIdx := strings.Index(css, "@media print")
+	if printIdx == -1 {
+		t.Fatalf("expected @media print in editorial.css")
+	}
+	printCSS := css[printIdx:]
+	for _, hidden := range []string{".focus-exit-pill", ".focus-progress-track", ".modal-backdrop"} {
+		if !strings.Contains(printCSS, hidden) {
+			t.Fatalf("expected @media print to hide %s", hidden)
+		}
 	}
 }

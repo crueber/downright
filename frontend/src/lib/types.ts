@@ -32,6 +32,19 @@ export interface TocItem {
   lineStart: number;
 }
 
+export interface LightboxImage {
+  src: string;
+  alt: string;
+  title: string;
+  naturalWidth: number;
+  naturalHeight: number;
+}
+
+export interface LightboxState {
+  images: LightboxImage[];
+  index: number;
+}
+
 export interface DocStats {
   lines: number;
   words: number;
@@ -202,6 +215,8 @@ export type MenuActionType =
   | 'find'
   | 'toggle-toc'
   | 'toggle-width'
+  | 'toggle-focus'
+  | 'toggle-shortcuts'
   | 'mode-viewer'
   | 'mode-split'
   | 'mode-editor'
