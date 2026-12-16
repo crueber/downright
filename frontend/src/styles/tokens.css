@@ -179,6 +179,7 @@ html[data-theme="high-contrast"] {
   --dr-editor-max-width: 780px;
   --prose-body-font: var(--font-serif);
   --topbar-h: 46px;
+  --tabbar-h: 36px;
   --statusbar-h: 26px;
 }
 

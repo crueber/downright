@@ -32,11 +32,15 @@ button, input, textarea {
   position: relative;
   z-index: 0;
   isolation: isolate;
+  --active-tabbar-h: 0px;
   display: flex;
   flex-direction: column;
   height: 100vh;
   width: 100vw;
   background: var(--dr-bg);
+}
+.app-shell.has-tabbar {
+  --active-tabbar-h: var(--tabbar-h);
 }
 
 /* ==========================================================================
@@ -108,10 +112,84 @@ button, input, textarea {
   flex-shrink: 0;
 }
 
+.single-doc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  max-width: 240px;
+  min-width: 0;
+  padding: 0 9px;
+  border-radius: 6px;
+  background: var(--dr-surface-2);
+  color: var(--dr-text);
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  flex-shrink: 1;
+}
+.single-doc-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Dedicated Slim Tab Bar (shown when 2+ tabs are open) */
+.tabbar {
+  position: relative;
+  height: var(--tabbar-h);
+  min-height: var(--tabbar-h);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 14px;
+  background: var(--dr-surface-2);
+  border-bottom: 1px solid var(--dr-border-subtle);
+  z-index: 28;
+  user-select: none;
+}
+
+.tabbar-scroll-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+}
+.tabbar-scroll-wrap::before,
+.tabbar-scroll-wrap::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 22px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+  z-index: 2;
+}
+.tabbar-scroll-wrap::before {
+  left: 0;
+  background: linear-gradient(to right, var(--dr-surface-2), transparent);
+}
+.tabbar-scroll-wrap::after {
+  right: 0;
+  background: linear-gradient(to left, var(--dr-surface-2), transparent);
+}
+.tabbar-scroll-wrap.has-overflow-left::before {
+  opacity: 1;
+}
+.tabbar-scroll-wrap.has-overflow-right::after {
+  opacity: 1;
+}
+
 .tab-strip {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
+  width: 100%;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -125,9 +203,9 @@ button, input, textarea {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
+  height: 28px;
   padding: 0 8px 0 10px;
-  border: none;
+  border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
   color: var(--dr-muted);
@@ -136,16 +214,17 @@ button, input, textarea {
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: color 0.14s ease, background 0.14s ease;
+  transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease;
 }
 .tab-item:hover {
   color: var(--dr-text);
-  background: var(--dr-surface-2);
+  background: var(--dr-bg);
 }
 .tab-item.is-active {
   color: var(--dr-text);
   font-weight: 600;
-  background: var(--dr-surface-2);
+  background: var(--dr-surface-elevated);
+  border-color: var(--dr-border-subtle);
 }
 .tab-item.is-active::after {
   content: "";
@@ -166,8 +245,20 @@ button, input, textarea {
   flex-shrink: 0;
 }
 
+.tab-kind-badge {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--dr-border-subtle);
+  color: var(--dr-muted);
+  flex-shrink: 0;
+}
+
 .tab-title {
-  max-width: 155px;
+  max-width: 190px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -191,6 +282,7 @@ button, input, textarea {
 }
 .tab-item:hover .tab-close,
 .tab-item.is-active .tab-close,
+.single-doc-pill:hover .tab-close,
 .tab-close:focus-visible {
   opacity: 0.9;
 }
@@ -198,6 +290,44 @@ button, input, textarea {
   background: var(--dr-border);
   color: var(--dr-text);
   opacity: 1;
+}
+
+.tabbar-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.tabbar-dropdown-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--dr-border-subtle);
+  border-radius: 6px;
+  background: var(--dr-surface-elevated);
+  color: var(--dr-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+.tabbar-dropdown-btn:hover {
+  color: var(--dr-text);
+  border-color: var(--dr-border);
+}
+.tabbar-dropdown-btn.is-overflowing {
+  border-color: var(--dr-accent);
+  color: var(--dr-accent);
+  background: var(--dr-accent-soft);
+}
+.tabbar-dropdown-btn.is-active {
+  background: var(--dr-accent);
+  border-color: var(--dr-accent);
+  color: var(--dr-accent-ink);
 }
 
 .tab-action-btn {
@@ -221,17 +351,6 @@ button, input, textarea {
 .tab-action-btn.is-active {
   color: var(--dr-text);
   background: var(--dr-surface-2);
-}
-.tab-stress-btn {
-  border-color: var(--dr-border-subtle);
-  color: var(--dr-accent);
-  gap: 4px;
-  margin-left: 2px;
-}
-.tab-stress-btn:hover {
-  border-color: var(--dr-accent);
-  background: var(--dr-accent-soft);
-  color: var(--dr-accent);
 }
 
 .topbar-right {
@@ -1498,6 +1617,66 @@ mark.dr-find-hit-active {
   color: var(--dr-text);
 }
 
+/* Open Tabs Quick-Switcher Popover */
+.open-tabs-popover {
+  position: fixed;
+  top: calc(var(--topbar-h) + var(--tabbar-h) + 6px);
+  right: 14px;
+  width: min(360px, calc(100vw - 24px));
+  max-height: min(460px, calc(100vh - var(--topbar-h) - var(--tabbar-h) - 32px));
+  z-index: 65;
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: var(--dr-surface-elevated);
+  border: 1px solid var(--dr-border);
+  border-radius: 10px;
+  box-shadow: var(--dr-shadow);
+}
+.open-tabs-popover.is-open {
+  display: flex;
+}
+.open-tabs-shortcut-hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--dr-subtle);
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--dr-surface-2);
+}
+.tabs-filter-wrap {
+  padding: 0 2px;
+}
+.tabs-filter-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--dr-border);
+  border-radius: 7px;
+  background: var(--dr-bg);
+  color: var(--dr-text);
+  font-size: 12.5px;
+}
+.tabs-filter-input::placeholder {
+  color: var(--dr-subtle);
+}
+.open-tab-row.is-active {
+  background: var(--dr-accent-soft);
+}
+.open-tab-row.is-active:hover {
+  background: var(--dr-accent-soft);
+}
+.open-tab-select-btn.is-active .recent-title {
+  font-weight: 650;
+}
+.open-tab-check {
+  color: var(--dr-accent);
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
 /* Centered Airy Settings Modal Sheet */
 .modal-backdrop {
   position: fixed;
@@ -1955,7 +2134,30 @@ mark.dr-find-hit-active {
   border-color: var(--dr-accent);
   color: var(--dr-accent-ink);
 }
+@media (max-width: 640px) {
+  .topbar {
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .tabbar {
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .single-doc-pill {
+    max-width: 120px;
+  }
+}
+
 @media (max-width: 480px) {
+  .brand-mark span:last-child {
+    display: none;
+  }
+  .topbar-sep {
+    display: none;
+  }
+  .mode-btn {
+    padding: 4px 8px;
+  }
   .unsaved-modal {
     padding: 16px;
   }
@@ -1975,7 +2177,7 @@ mark.dr-find-hit-active {
 /* Drag & Drop File Overlay */
 .drop-overlay {
   position: fixed;
-  inset: calc(var(--topbar-h) + 10px) 14px 36px;
+  inset: calc(var(--topbar-h) + var(--active-tabbar-h) + 10px) 14px 36px;
   z-index: 70;
   display: none;
   align-items: center;
@@ -2022,7 +2224,7 @@ mark.dr-find-hit-active {
     background: #ffffff !important;
     color: #000000 !important;
   }
-  .topbar, .toc-rail, .editor-pane, .split-sash, .statusbar, .find-bar, .theme-popover, .recent-popover, .modal-backdrop, .editorial-banner, .drop-overlay {
+  .topbar, .tabbar, .toc-rail, .editor-pane, .split-sash, .statusbar, .find-bar, .theme-popover, .recent-popover, .open-tabs-popover, .modal-backdrop, .editorial-banner, .drop-overlay {
     display: none !important;
   }
   .preview-pane {

@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-16
+
+### Added
+- **Dedicated multi-tab bar & Open Tabs switcher:** Single-document windows stay on one compact top row; opening 2 or more tabs reveals a full-width slim tab bar with active-tab auto-scroll, horizontal wheel scrolling, overflow edge fades, and an **All Open Tabs** popover (filter search for 5+ tabs, active/dirty indicators, and direct per-row close).
+- **Tab navigation shortcuts:** Added `Cmd/Ctrl+Shift+[` (`Show Previous Tab`), `Cmd/Ctrl+Shift+]` (`Show Next Tab`), and `Ctrl+Tab` / `Ctrl+Shift+Tab` cycling across native menus, Wails key bindings, and WebView keyboard handlers.
+
+### Changed
+- **Cleaner top bar:** Moved the **400 KB Stress Test** launcher into **Settings → Diagnostics & Benchmarks** (`Cmd/Ctrl+,`) so the top bar stays focused on document navigation.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

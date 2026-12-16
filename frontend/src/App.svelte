@@ -3,10 +3,12 @@
   import ConflictBanner from './components/ConflictBanner.svelte';
   import EditorPane from './components/EditorPane.svelte';
   import FindBar from './components/FindBar.svelte';
+  import OpenTabsPopover from './components/OpenTabsPopover.svelte';
   import PreviewPane from './components/PreviewPane.svelte';
   import RecentFilesPopover from './components/RecentFilesPopover.svelte';
   import SettingsSheet from './components/SettingsSheet.svelte';
   import StatusBar from './components/StatusBar.svelte';
+  import TabBar from './components/TabBar.svelte';
   import ThemePopover from './components/ThemePopover.svelte';
   import TocRail from './components/TocRail.svelte';
   import TopBar from './components/TopBar.svelte';
@@ -38,6 +40,7 @@
   let settingsOpen = $state(false);
   let themeMenuOpen = $state(false);
   let recentOpen = $state(false);
+  let openTabsOpen = $state(false);
   let recentFiles = $state<RecentFile[]>([]);
   let recentError = $state('');
   let findOpen = $state(false);
@@ -99,6 +102,7 @@
   const activeTab = $derived.by(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0] ?? null
   );
+  const hasTabBar = $derived(tabs.length >= 2);
   const isPlainText = $derived(activeTab?.kind === 'plaintext');
   const effectiveMode = $derived<ViewMode>(isPlainText ? 'editor' : mode);
 
@@ -257,6 +261,15 @@
     void bridge.updateConfig({ theme: themeId });
   }
 
+  let lastTabCycleAt = 0;
+  let lastTabCycleSource: 'menu' | 'keydown' | null = null;
+
+  $effect(() => {
+    if (!hasTabBar && openTabsOpen) {
+      openTabsOpen = false;
+    }
+  });
+
   function selectTab(id: string): void {
     activeTabId = id;
     readProgressPct = 0;
@@ -273,6 +286,21 @@
         queueMicrotask(() => void runFind(0));
       }
     }
+  }
+
+  function cycleTab(delta: number, source: 'menu' | 'keydown' = 'keydown'): void {
+    const now = Date.now();
+    if (lastTabCycleSource && lastTabCycleSource !== source && now - lastTabCycleAt < 80) {
+      return;
+    }
+    lastTabCycleAt = now;
+    lastTabCycleSource = source;
+    if (tabs.length < 2) return;
+    const curIdx = tabs.findIndex((t) => t.id === activeTabId);
+    const base = curIdx === -1 ? 0 : curIdx;
+    const nextIdx = (base + delta + tabs.length) % tabs.length;
+    const nextTab = tabs[nextIdx];
+    if (nextTab) selectTab(nextTab.id);
   }
 
   async function forceCloseTab(id: string): Promise<void> {
@@ -483,6 +511,19 @@
     recentError = '';
     recentOpen = !recentOpen;
     if (recentOpen) {
+      themeMenuOpen = false;
+      openTabsOpen = false;
+    }
+  }
+
+  function toggleOpenTabsMenu(): void {
+    if (!hasTabBar) {
+      openTabsOpen = false;
+      return;
+    }
+    openTabsOpen = !openTabsOpen;
+    if (openTabsOpen) {
+      recentOpen = false;
       themeMenuOpen = false;
     }
   }
@@ -799,6 +840,15 @@
       case 'close-tab':
         if (activeTab) void requestCloseTab(activeTab.id);
         break;
+      case 'prev-tab':
+        cycleTab(-1, 'menu');
+        break;
+      case 'next-tab':
+        cycleTab(1, 'menu');
+        break;
+      case 'toggle-tabs-menu':
+        toggleOpenTabsMenu();
+        break;
       case 'find':
         openFind();
         break;
@@ -869,8 +919,24 @@
       return;
     }
 
+    if (ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === 'Tab') {
+      ev.preventDefault();
+      cycleTab(ev.shiftKey ? -1 : 1, 'keydown');
+      return;
+    }
+
     const mod = ev.metaKey || ev.ctrlKey;
     if (mod && !ev.altKey) {
+      if (ev.shiftKey && (ev.code === 'BracketLeft' || ev.key === '[' || ev.key === '{')) {
+        ev.preventDefault();
+        cycleTab(-1, 'keydown');
+        return;
+      }
+      if (ev.shiftKey && (ev.code === 'BracketRight' || ev.key === ']' || ev.key === '}')) {
+        ev.preventDefault();
+        cycleTab(1, 'keydown');
+        return;
+      }
       if (ev.key === '1') {
         ev.preventDefault();
         setMode('viewer');
@@ -938,6 +1004,8 @@
     if (ev.key === 'Escape') {
       if (settingsOpen) {
         settingsOpen = false;
+      } else if (openTabsOpen) {
+        openTabsOpen = false;
       } else if (recentOpen) {
         recentOpen = false;
       } else if (themeMenuOpen) {
@@ -1095,6 +1163,7 @@
 
 <div
   class="app-shell"
+  class:has-tabbar={hasTabBar}
   class:is-drag-over={isBrowserDragOver}
   data-file-drop-target
   role="presentation"
@@ -1104,8 +1173,8 @@
   ondrop={(ev) => void handleShellDrop(ev)}
 >
   <TopBar
-    {tabs}
-    activeTabId={activeTab?.id ?? ''}
+    singleTab={!hasTabBar ? activeTab : null}
+    {hasTabBar}
     mode={effectiveMode}
     {isPlainText}
     {tocOpen}
@@ -1118,12 +1187,10 @@
     {isFluidActive}
     {widthTooltip}
     {readProgressPct}
-    onSelectTab={selectTab}
     onCloseTab={(id) => void requestCloseTab(id)}
     onNewTab={() => void createNewTab()}
     onOpenFile={() => void openFile()}
     onToggleRecent={toggleRecentMenu}
-    onOpenStressDoc={() => void openStressDoc()}
     onSetMode={setMode}
     onToggleToc={() => {
       if (!isPlainText) tocOpen = !tocOpen;
@@ -1132,6 +1199,7 @@
     onToggleWidth={toggleWidthContextual}
     onToggleThemeMenu={() => {
       recentOpen = false;
+      openTabsOpen = false;
       themeMenuOpen = !themeMenuOpen;
     }}
     onExportHtml={() => {
@@ -1140,6 +1208,18 @@
     onPrint={() => window.print()}
     onOpenSettings={() => (settingsOpen = true)}
   />
+
+  {#if hasTabBar}
+    <TabBar
+      {tabs}
+      activeTabId={activeTab?.id ?? ''}
+      {openTabsOpen}
+      {readProgressPct}
+      onSelectTab={selectTab}
+      onCloseTab={(id) => void requestCloseTab(id)}
+      onToggleOpenTabs={toggleOpenTabsMenu}
+    />
+  {/if}
 
   <UpdateBanner
     status={updateStatus}
@@ -1276,6 +1356,15 @@
   onClose={() => (recentOpen = false)}
 />
 
+<OpenTabsPopover
+  open={openTabsOpen && hasTabBar}
+  {tabs}
+  activeTabId={activeTab?.id ?? ''}
+  onSelectTab={selectTab}
+  onCloseTab={(id) => void requestCloseTab(id)}
+  onClose={() => (openTabsOpen = false)}
+/>
+
 <SettingsSheet
   open={settingsOpen}
   {settings}
@@ -1288,6 +1377,7 @@
   onResetAssocPreview={() => void handleResetAssocPreview()}
   onCheckUpdates={() => void handleCheckUpdates()}
   onInstallUpdate={() => void handleInstallUpdate()}
+  onOpenStressDoc={() => void openStressDoc()}
   onClose={() => (settingsOpen = false)}
 />
 

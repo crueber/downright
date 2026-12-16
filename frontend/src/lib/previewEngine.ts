@@ -907,7 +907,7 @@ const DOC_ARCHITECTURE = [
   '| Untrusted doc network | `0 bytes` | Strict WebView CSP + asset handler | Enforced |',
   '',
   '> [!TIP]',
-  '> Press **Cmd/Ctrl+F** to run a full-document search across offscreen virtualized chunks, or click **400 KB Stress** in the tab bar to test long-document responsiveness live.',
+  '> Press **Cmd/Ctrl+F** to run a full-document search across offscreen virtualized chunks, or open **400 KB Stress Test** in **Settings** (`Cmd/Ctrl+,`) to test long-document responsiveness live.',
   '',
   '## 3. Incremental Block Patching in Go',
   '',

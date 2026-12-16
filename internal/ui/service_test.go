@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/wailsapp/wails/v3/pkg/application"
+
 	"github.com/crueber/downright/internal/config"
 	"github.com/crueber/downright/internal/doc"
 	"github.com/crueber/downright/internal/ops"
@@ -286,5 +288,39 @@ func TestHandleDroppedFilesAndMessages(t *testing.T) {
 	multiNotice := FormatUnsupportedDropMessage([]string{"photo.png", "manual.pdf"})
 	if multiNotice != "Downright only opens Markdown (.md) and plain text (.txt) files — skipped 2 unsupported files (photo.png, manual.pdf)." {
 		t.Fatalf("unexpected multi reject notice: %q", multiNotice)
+	}
+}
+
+func TestApplicationMenuAndTabKeyBindings(t *testing.T) {
+	menu := application.NewMenu()
+	windowMenu := menu.AddSubmenu("Window")
+	var menuEmitted []string
+	addWindowNavigationMenuItems(windowMenu, func(action string) {
+		menuEmitted = append(menuEmitted, action)
+	})
+
+	for _, label := range []string{"Show Previous Tab", "Show Next Tab", "All Open Tabs..."} {
+		if item := menu.FindByLabel(label); item == nil {
+			t.Fatalf("expected Window menu item %q to be registered", label)
+		}
+	}
+
+	var emitted []string
+	bindings := buildTabKeyBindings(func(action string) {
+		emitted = append(emitted, action)
+	})
+	nextFn, ok := bindings["Ctrl+Tab"]
+	if !ok || nextFn == nil {
+		t.Fatal("expected Ctrl+Tab key binding")
+	}
+	prevFn, ok := bindings["Ctrl+Shift+Tab"]
+	if !ok || prevFn == nil {
+		t.Fatal("expected Ctrl+Shift+Tab key binding")
+	}
+	nextFn(nil)
+	prevFn(nil)
+
+	if len(emitted) != 2 || emitted[0] != "next-tab" || emitted[1] != "prev-tab" {
+		t.Fatalf("unexpected emitted tab actions: %+v", emitted)
 	}
 }

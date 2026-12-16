@@ -2,8 +2,8 @@
   import type { TabDocument, ThemeInfo, ViewMode } from '../lib/types';
 
   interface Props {
-    tabs: TabDocument[];
-    activeTabId: string;
+    singleTab: TabDocument | null;
+    hasTabBar: boolean;
     mode: ViewMode;
     isPlainText: boolean;
     tocOpen: boolean;
@@ -16,12 +16,10 @@
     isFluidActive: boolean;
     widthTooltip: string;
     readProgressPct: number;
-    onSelectTab: (id: string) => void;
     onCloseTab: (id: string) => void;
     onNewTab: () => void;
     onOpenFile: () => void;
     onToggleRecent: () => void;
-    onOpenStressDoc: () => void;
     onSetMode: (mode: ViewMode) => void;
     onToggleToc: () => void;
     onToggleFind: () => void;
@@ -33,8 +31,8 @@
   }
 
   let {
-    tabs,
-    activeTabId,
+    singleTab,
+    hasTabBar,
     mode,
     isPlainText,
     tocOpen,
@@ -47,12 +45,10 @@
     isFluidActive,
     widthTooltip,
     readProgressPct,
-    onSelectTab,
     onCloseTab,
     onNewTab,
     onOpenFile,
     onToggleRecent,
-    onOpenStressDoc,
     onSetMode,
     onToggleToc,
     onToggleFind,
@@ -62,13 +58,6 @@
     onPrint,
     onOpenSettings
   }: Props = $props();
-
-  function handleTabKeydown(ev: KeyboardEvent, tabId: string) {
-    if (ev.key === 'Enter' || ev.key === ' ') {
-      ev.preventDefault();
-      onSelectTab(tabId);
-    }
-  }
 </script>
 
 <header class="topbar">
@@ -79,38 +68,27 @@
     </span>
     <span class="topbar-sep" aria-hidden="true"></span>
 
-    <nav class="tab-strip" aria-label="Open documents">
-      {#each tabs as tab (tab.id)}
-        <div
-          class="tab-item"
-          class:is-active={tab.id === activeTabId}
-          role="tab"
-          aria-selected={tab.id === activeTabId}
-          tabindex="0"
-          title={tab.path || tab.title}
-          onclick={() => onSelectTab(tab.id)}
-          onkeydown={(ev) => handleTabKeydown(ev, tab.id)}
-        >
-          {#if tab.dirty}
-            <span class="tab-dirty" aria-label="Unsaved changes"></span>
-          {/if}
-          <span class="tab-title">{tab.title}</span>
-          {#if tabs.length > 1 || tab.dirty}
-            <button
-              type="button"
-              class="tab-close"
-              aria-label={`Close ${tab.title}`}
-              onclick={(ev) => {
-                ev.stopPropagation();
-                onCloseTab(tab.id);
-              }}
-            >
-              &times;
-            </button>
-          {/if}
-        </div>
-      {/each}
-    </nav>
+    {#if !hasTabBar && singleTab}
+      <div class="single-doc-pill" title={singleTab.path || singleTab.title}>
+        {#if singleTab.dirty}
+          <span class="tab-dirty" aria-label="Unsaved changes"></span>
+        {/if}
+        {#if singleTab.kind === 'plaintext'}
+          <span class="tab-kind-badge" aria-label="Plain text">TXT</span>
+        {/if}
+        <span class="single-doc-title">{singleTab.title}</span>
+        {#if singleTab.dirty}
+          <button
+            type="button"
+            class="tab-close"
+            aria-label={`Close ${singleTab.title}`}
+            onclick={() => onCloseTab(singleTab.id)}
+          >
+            &times;
+          </button>
+        {/if}
+      </div>
+    {/if}
 
     <button
       type="button"
@@ -145,15 +123,6 @@
       }}
     >
       Recent{#if recentCount > 0} ({recentCount}){/if}
-    </button>
-    <button
-      type="button"
-      class="tab-action-btn tab-stress-btn"
-      id="btn-stress-doc"
-      title="Open 400 KB Stress Test document"
-      onclick={onOpenStressDoc}
-    >
-      400 KB Stress
     </button>
   </div>
 
@@ -307,7 +276,9 @@
     </div>
   </div>
 
-  <div class="read-progress-track" aria-hidden="true">
-    <div class="read-progress-fill" style={`width: ${readProgressPct.toFixed(1)}%`}></div>
-  </div>
+  {#if !hasTabBar}
+    <div class="read-progress-track" aria-hidden="true">
+      <div class="read-progress-fill" style={`width: ${readProgressPct.toFixed(1)}%`}></div>
+    </div>
+  {/if}
 </header>

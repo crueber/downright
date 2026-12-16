@@ -14,6 +14,7 @@
     onResetAssocPreview: () => void;
     onCheckUpdates: () => void;
     onInstallUpdate: () => void;
+    onOpenStressDoc: () => void;
     onClose: () => void;
   }
 
@@ -29,6 +30,7 @@
     onResetAssocPreview,
     onCheckUpdates,
     onInstallUpdate,
+    onOpenStressDoc,
     onClose
   }: Props = $props();
 
@@ -469,6 +471,29 @@
               onclick={onCheckUpdates}
             >
               {checkingUpdates ? 'Checking…' : 'Check for Updates'}
+            </button>
+          </div>
+        </div>
+      </div>
+      <!-- Diagnostics & Benchmarks -->
+      <div>
+        <div class="sheet-section-label">Diagnostics &amp; Benchmarks</div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-name">400 KB Stress Test Document</span>
+            <span class="setting-desc">Open a synthetic ~420 KB corpus to verify instant render &amp; scroll lock</span>
+          </div>
+          <div class="assoc-action-wrap">
+            <button
+              type="button"
+              class="assoc-btn is-registered"
+              id="btn-stress-doc"
+              onclick={() => {
+                onOpenStressDoc();
+                onClose();
+              }}
+            >
+              Open Stress Doc
             </button>
           </div>
         </div>

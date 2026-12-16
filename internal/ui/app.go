@@ -215,6 +215,11 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 			promptCloseInWindow("app", nil)
 			return false
 		},
+		KeyBindings: buildTabKeyBindings(func(action string) {
+			if app != nil {
+				app.Event.Emit("downright:menu-action", action)
+			}
+		}),
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: "us.crueber.downright",
 			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
@@ -440,10 +445,52 @@ func buildApplicationMenu(app *application.App, openNewWindow func()) (mainMenu 
 	viewMenu.AddRole(application.ToggleFullscreen)
 
 	windowMenu := menu.AddSubmenu("Window")
+	addWindowNavigationMenuItems(windowMenu, func(action string) {
+		if app != nil {
+			app.Event.Emit("downright:menu-action", action)
+		}
+	})
+	windowMenu.AddSeparator()
 	windowMenu.AddRole(application.Minimise)
 	windowMenu.AddRole(application.Zoom)
 
 	return menu, recentMenu
+}
+
+func addWindowNavigationMenuItems(windowMenu *application.Menu, emit func(action string)) {
+	if windowMenu == nil {
+		return
+	}
+	windowMenu.Add("Show Previous Tab").SetAccelerator("CmdOrCtrl+Shift+[").OnClick(func(_ *application.Context) {
+		if emit != nil {
+			emit("prev-tab")
+		}
+	})
+	windowMenu.Add("Show Next Tab").SetAccelerator("CmdOrCtrl+Shift+]").OnClick(func(_ *application.Context) {
+		if emit != nil {
+			emit("next-tab")
+		}
+	})
+	windowMenu.Add("All Open Tabs...").OnClick(func(_ *application.Context) {
+		if emit != nil {
+			emit("toggle-tabs-menu")
+		}
+	})
+}
+
+func buildTabKeyBindings(emit func(action string)) map[string]func(application.Window) {
+	return map[string]func(application.Window){
+		"Ctrl+Tab": func(_ application.Window) {
+			if emit != nil {
+				emit("next-tab")
+			}
+		},
+		"Ctrl+Shift+Tab": func(_ application.Window) {
+			if emit != nil {
+				emit("prev-tab")
+			}
+		},
+	}
 }
 
 func formatRecentMenuLabels(files []config.RecentFile) []string {
