@@ -15,6 +15,7 @@ import (
 	"github.com/crueber/downright/internal/markdown"
 	"github.com/crueber/downright/internal/ops"
 	"github.com/crueber/downright/internal/ui"
+	wailsupdater "github.com/wailsapp/wails/v3/pkg/updater"
 )
 
 const (
@@ -24,6 +25,7 @@ const (
 )
 
 func main() {
+	wailsupdater.HandleHelperMode()
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, defaultLaunchGUI))
 }
 
@@ -80,6 +82,9 @@ func runGUIEntry(args []string, stdin io.Reader, stdout, stderr io.Writer, launc
 			}
 			hasStdin = true
 			stdinContent = string(b)
+			continue
+		}
+		if strings.HasPrefix(a, "-psn_") {
 			continue
 		}
 		if strings.HasPrefix(a, "-") {

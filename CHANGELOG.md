@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-16
+
+### Fixed
+- **Cross-OS Wails v3 auto-updater:** Added signed single-entry `Downright-<ver>-darwin-<arch>-app.zip` macOS updater archives alongside `.dmg`, single-entry Windows `.zip` (`downright.exe`) and Linux `.tar.gz` (`downright`) archives, `MatchReleaseAsset` exact platform archive matching (`internal/updater`), `SetOnQuit` wired to `app.Quit`, `wailsupdater.HandleHelperMode()` startup handling in `cmd/downright/main.go`, and macOS LaunchServices `-psn_*` flag handling.
+
 ## [0.1.2] - 2026-12-16
 
 ### Fixed

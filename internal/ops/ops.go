@@ -333,6 +333,11 @@ func (s *Service) ApplyUpdate(ctx context.Context, cb func(written, total int64)
 	return s.updater.Apply(ctx, cb)
 }
 
+// SetOnQuit wires the desktop application quit callback used during update restart.
+func (s *Service) SetOnQuit(fn func()) {
+	s.updater.SetOnQuit(fn)
+}
+
 // ValidateExternalURL allows only explicit http/https URLs with a non-empty host
 // before opening in the OS browser, blocking javascript:, data:, file:, etc.
 func (s *Service) ValidateExternalURL(rawURL string) error {

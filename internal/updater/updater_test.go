@@ -14,6 +14,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	wailsupdater "github.com/wailsapp/wails/v3/pkg/updater"
+	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 )
 
 func TestAllowListTransport(t *testing.T) {
@@ -188,6 +191,77 @@ func TestClientSignedUpdateVerification(t *testing.T) {
 			t.Fatal("expected Apply to refuse managed installation")
 		}
 	})
+}
+
+func TestMatchReleaseAssetAllPlatforms(t *testing.T) {
+	names := []string{
+		"Downright-0.1.3-darwin-amd64-app.zip",
+		"Downright-0.1.3-darwin-amd64-app.zip.sig",
+		"Downright-0.1.3-darwin-amd64.dmg",
+		"Downright-0.1.3-darwin-arm64-app.zip",
+		"Downright-0.1.3-darwin-arm64.dmg",
+		"Downright-0.1.3-linux-amd64-appdir.tar.gz",
+		"Downright-0.1.3-linux-amd64.deb",
+		"Downright-0.1.3-linux-amd64.rpm",
+		"Downright-0.1.3-linux-amd64.tar.gz",
+		"Downright-0.1.3-linux-arm64-appdir.tar.gz",
+		"Downright-0.1.3-linux-arm64.deb",
+		"Downright-0.1.3-linux-arm64.rpm",
+		"Downright-0.1.3-linux-arm64.tar.gz",
+		"Downright-0.1.3-windows-amd64-setup.exe",
+		"Downright-0.1.3-windows-amd64.zip",
+		"Downright-0.1.3-windows-arm64-setup.exe",
+		"Downright-0.1.3-windows-arm64.zip",
+		"SHA256SUMS",
+	}
+	assets := make([]github.ReleaseAsset, len(names))
+	for i, n := range names {
+		assets[i] = github.ReleaseAsset{Name: n}
+	}
+
+	cases := []struct {
+		platform string
+		arch     string
+		want     string
+	}{
+		{"darwin", "arm64", "Downright-0.1.3-darwin-arm64-app.zip"},
+		{"darwin", "amd64", "Downright-0.1.3-darwin-amd64-app.zip"},
+		{"windows", "amd64", "Downright-0.1.3-windows-amd64.zip"},
+		{"windows", "arm64", "Downright-0.1.3-windows-arm64.zip"},
+		{"linux", "amd64", "Downright-0.1.3-linux-amd64.tar.gz"},
+		{"linux", "arm64", "Downright-0.1.3-linux-arm64.tar.gz"},
+	}
+
+	for _, tc := range cases {
+		idx := MatchReleaseAsset(wailsupdater.CheckRequest{
+			Platform: tc.platform,
+			Arch:     tc.arch,
+		}, assets)
+		if idx < 0 || idx >= len(assets) {
+			t.Fatalf("MatchReleaseAsset(%s/%s) returned invalid index %d", tc.platform, tc.arch, idx)
+		}
+		if got := assets[idx].Name; got != tc.want {
+			t.Fatalf("MatchReleaseAsset(%s/%s) = %q, want %q", tc.platform, tc.arch, got, tc.want)
+		}
+	}
+}
+
+func TestSetOnQuit(t *testing.T) {
+	c, err := NewClient(Options{
+		CurrentVersion: "0.1.0-dev",
+		SkipRestart:    true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	c.SetOnQuit(func() {
+		called = true
+	})
+	c.host.Quit()
+	if !called {
+		t.Fatal("expected SetOnQuit callback to be invoked by hostBridge.Quit()")
+	}
 }
 
 type releaseFixture struct {

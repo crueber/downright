@@ -104,6 +104,7 @@ func NewClient(opts Options) (*Client, error) {
 	ghProv, err := github.New(github.Config{
 		Repository:    repo,
 		BaseURL:       opts.BaseURL,
+		AssetMatcher:  MatchReleaseAsset,
 		ChecksumAsset: "SHA256SUMS",
 		HTTPClient:    httpClient,
 	})
@@ -229,6 +230,82 @@ func (c *Client) Apply(ctx context.Context, onProgress func(written, total int64
 // DownloadedPath returns the staged update path after a successful Apply.
 func (c *Client) DownloadedPath() string {
 	return c.updater.DownloadedPath()
+}
+
+// SetOnQuit configures the quit callback invoked when Restart prepares an in-place swap.
+func (c *Client) SetOnQuit(fn func()) {
+	c.host.setOnQuit(fn)
+}
+
+// MatchReleaseAsset selects the self-updatable single-entry archive for the running platform:
+// .zip on macOS and Windows (skipping .dmg and -setup.exe installers) and .tar.gz on Linux
+// (skipping .deb, .rpm, and -appdir.tar.gz). Falls back to github.DefaultAssetMatcher when
+// no archive extension matches (e.g. test fixtures).
+func MatchReleaseAsset(req wailsupdater.CheckRequest, assets []github.ReleaseAsset) int {
+	plat := strings.ToLower(strings.TrimSpace(req.Platform))
+	arch := strings.ToLower(strings.TrimSpace(req.Arch))
+
+	for i, a := range assets {
+		name := strings.ToLower(a.Name)
+		if isSkippedInstallerOrSidecar(name) {
+			continue
+		}
+		if plat != "" && !strings.Contains(name, plat) {
+			continue
+		}
+		if arch != "" && !matchesArch(name, arch) {
+			continue
+		}
+		switch plat {
+		case "darwin", "windows":
+			if strings.HasSuffix(name, ".zip") {
+				return i
+			}
+		case "linux":
+			if strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz") {
+				return i
+			}
+		default:
+			if strings.HasSuffix(name, ".zip") || strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz") {
+				return i
+			}
+		}
+	}
+	return github.DefaultAssetMatcher(req, assets)
+}
+
+func isSkippedInstallerOrSidecar(lower string) bool {
+	for _, suf := range []string{
+		".sig", ".asc", ".dmg", ".deb", ".rpm",
+		"-setup.exe", "-appdir.tar.gz",
+		".sha256", ".sha512", ".sums", ".checksum", ".checksums",
+	} {
+		if strings.HasSuffix(lower, suf) {
+			return true
+		}
+	}
+	if strings.Contains(lower, "-installer.") || strings.Contains(lower, "_installer.") || lower == "installer.exe" {
+		return true
+	}
+	for _, tok := range []string{"checksums", "sha256sums", "sha512sums"} {
+		if lower == tok || strings.HasPrefix(lower, tok+".") {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesArch(name, arch string) bool {
+	if strings.Contains(name, arch) {
+		return true
+	}
+	if arch == "amd64" && (strings.Contains(name, "x86_64") || strings.Contains(name, "x64")) {
+		return true
+	}
+	if arch == "arm64" && strings.Contains(name, "aarch64") {
+		return true
+	}
+	return false
 }
 
 // signedGitHubProvider wraps Wails' github.Provider to additionally fetch the
@@ -406,6 +483,12 @@ type hostBridge struct {
 	onQuit     func()
 }
 
+func (h *hostBridge) setOnQuit(fn func()) {
+	h.mu.Lock()
+	h.onQuit = fn
+	h.mu.Unlock()
+}
+
 func (h *hostBridge) setProgressCallback(cb func(written, total int64)) {
 	h.mu.Lock()
 	h.onProgress = cb
@@ -435,8 +518,11 @@ func (h *hostBridge) OpenWindow(wailsupdater.WindowOptions) wailsupdater.WindowH
 }
 
 func (h *hostBridge) Quit() {
-	if h.onQuit != nil {
-		h.onQuit()
+	h.mu.Lock()
+	fn := h.onQuit
+	h.mu.Unlock()
+	if fn != nil {
+		fn()
 	}
 }
 

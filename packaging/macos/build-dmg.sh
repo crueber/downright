@@ -3,13 +3,14 @@
 set -euo pipefail
 
 if [ "$#" -lt 3 ]; then
-  echo "Usage: $0 <binary-path> <version> <out-dmg-path>" >&2
+  echo "Usage: $0 <binary-path> <version> <out-dmg-path> [out-app-zip-path]" >&2
   exit 2
 fi
 
 BIN_PATH="$1"
 VERSION="$2"
 OUT_DMG="$3"
+OUT_ZIP="${4:-}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK_DIR="$(mktemp -d)"
@@ -39,6 +40,18 @@ elif command -v codesign >/dev/null 2>&1; then
   codesign --force --deep -s - "$APP_DIR"
 else
   echo "WARN: neither rcodesign nor codesign found; bundle is unsigned" >&2
+fi
+
+if [ -n "$OUT_ZIP" ]; then
+  if ! command -v zip >/dev/null 2>&1; then
+    echo "ERROR: zip is required to package $OUT_ZIP" >&2
+    exit 1
+  fi
+  mkdir -p "$(dirname "$OUT_ZIP")"
+  OUT_ZIP_ABS="$(cd "$(dirname "$OUT_ZIP")" && pwd)/$(basename "$OUT_ZIP")"
+  rm -f "$OUT_ZIP_ABS"
+  (cd "$WORK_DIR/staging" && zip -q -r -y "$OUT_ZIP_ABS" Downright.app)
+  echo "Created $OUT_ZIP"
 fi
 
 mkdir -p "$(dirname "$OUT_DMG")"

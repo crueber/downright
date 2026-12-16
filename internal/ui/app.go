@@ -109,6 +109,7 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 	})
 
 	appSvc.bindApp(app, openNewWindow)
+	svc.SetOnQuit(app.Quit)
 	app.Menu.Set(buildApplicationMenu(app, openNewWindow))
 
 	// Handle macOS / OS Finder file-open events

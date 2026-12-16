@@ -36,12 +36,13 @@ build_target windows arm64 "production" ".exe"
 build_target linux amd64 "purego,gtk3,production" ""
 build_target linux arm64 "purego,gtk3,production" ""
 
-echo "==> Packaging macOS DMGs"
+echo "==> Packaging macOS DMGs and updater app archives"
 for arch in arm64 amd64; do
   bash packaging/macos/build-dmg.sh \
     "bin/release/downright-darwin-${arch}" \
     "$VERSION" \
-    "dist/Downright-${VERSION}-darwin-${arch}.dmg"
+    "dist/Downright-${VERSION}-darwin-${arch}.dmg" \
+    "dist/Downright-${VERSION}-darwin-${arch}-app.zip"
 done
 
 echo "==> Packaging Windows NSIS installers & portable archives"
@@ -52,14 +53,16 @@ for arch in amd64 arm64; do
   if command -v makensis >/dev/null 2>&1; then
     makensis -DVERSION="$VERSION" -DBIN_PATH="$bin" -DOUT_FILE="$out_exe" -DICON_PATH="${ROOT_ABS}/assets/brand/icon.ico" packaging/windows/installer.nsi
   fi
-  (cd bin/release && zip -q "${ROOT_ABS}/dist/Downright-${VERSION}-windows-${arch}.zip" "downright-windows-${arch}.exe")
+  cp "$bin" bin/release/downright.exe
+  (cd bin/release && zip -q "${ROOT_ABS}/dist/Downright-${VERSION}-windows-${arch}.zip" "downright.exe")
+  rm -f bin/release/downright.exe
 done
 
 echo "==> Packaging Linux .tar.gz, .deb, .rpm, and AppImage"
 for arch in amd64 arm64; do
   bin="bin/release/downright-linux-${arch}"
   cp "$bin" bin/release/downright
-  tar -czf "dist/Downright-${VERSION}-linux-${arch}.tar.gz" -C "${ROOT_ABS}/bin/release" downright -C "${ROOT_ABS}" LICENSE README.md
+  tar -czf "dist/Downright-${VERSION}-linux-${arch}.tar.gz" -C "${ROOT_ABS}/bin/release" downright
   rm -f bin/release/downright
 
   if command -v nfpm >/dev/null 2>&1; then
