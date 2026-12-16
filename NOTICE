@@ -1,0 +1,110 @@
+Downright
+Copyright (c) 2026 Christopher Rueber
+Licensed under the MIT License (see LICENSE).
+
+This product bundles or links the following third-party open-source packages.
+All listed dependencies use permissive licenses (MIT, BSD-3-Clause, or Apache-2.0).
+
+================================================================================
+Go Modules (go.mod)
+================================================================================
+
+- github.com/BurntSushi/toml v1.6.0
+  License: MIT
+  URL: https://github.com/BurntSushi/toml
+
+- github.com/alecthomas/chroma/v2 v2.27.0
+  License: MIT
+  URL: https://github.com/alecthomas/chroma/v2
+
+- github.com/ebitengine/purego v0.11.3
+  License: Apache-2.0
+  URL: https://github.com/ebitengine/purego
+
+- github.com/fsnotify/fsnotify v1.10.1
+  License: BSD-3-Clause
+  URL: https://github.com/fsnotify/fsnotify
+
+- github.com/microcosm-cc/bluemonday v1.0.27
+  License: BSD-3-Clause
+  URL: https://github.com/microcosm-cc/bluemonday
+
+- github.com/wailsapp/wails/v3 v3.1.0
+  License: MIT
+  URL: https://github.com/wailsapp/wails/v3
+
+- github.com/yuin/goldmark v1.8.8
+  License: MIT
+  URL: https://github.com/yuin/goldmark
+
+- golang.org/x/sys v0.51.0
+  License: BSD-3-Clause
+  URL: https://pkg.go.dev/golang.org/x/sys
+
+- gopkg.in/yaml.v3 v3.0.1
+  License: MIT / Apache-2.0
+  URL: https://gopkg.in/yaml.v3
+
+================================================================================
+Frontend Packages (frontend/package.json)
+================================================================================
+
+- @codemirror/commands 6.11.2
+  License: MIT
+  URL: https://codemirror.net/
+
+- @codemirror/lang-markdown 6.5.3
+  License: MIT
+  URL: https://codemirror.net/
+
+- @codemirror/language 6.13.1
+  License: MIT
+  URL: https://codemirror.net/
+
+- @codemirror/search 6.7.3
+  License: MIT
+  URL: https://codemirror.net/
+
+- @codemirror/state 6.7.6
+  License: MIT
+  URL: https://codemirror.net/
+
+- @codemirror/view 6.44.3
+  License: MIT
+  URL: https://codemirror.net/
+
+- @lezer/highlight 1.2.5
+  License: MIT
+  URL: https://lezer.codemirror.net/
+
+- @wailsio/runtime 3.1.0
+  License: MIT
+  URL: https://v3.wails.io
+
+- katex 0.16.47
+  License: MIT
+  URL: https://katex.org/
+
+- mermaid 11.17.2
+  License: MIT
+  URL: https://mermaid.js.org/
+
+- svelte 5.61.1
+  License: MIT
+  URL: https://svelte.dev/
+
+- @sveltejs/vite-plugin-svelte 5.1.1 (build-time)
+  License: MIT
+  URL: https://github.com/sveltejs/vite-plugin-svelte
+
+- @tsconfig/svelte 5.0.9 (build-time)
+  License: MIT
+  URL: https://github.com/tsconfig/bases
+
+- typescript 5.9.3 (build-time)
+  License: Apache-2.0
+  URL: https://www.typescriptlang.org/
+
+- vite 6.4.6 (build-time)
+  License: MIT
+  URL: https://vite.dev/

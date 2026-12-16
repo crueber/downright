@@ -1,0 +1,53 @@
+<script lang="ts">
+  import type { DocStats, MarkdownSettings, ViewMode } from '../lib/types';
+
+  interface Props {
+    path: string;
+    stats: DocStats;
+    parseMs: number;
+    settings: MarkdownSettings;
+    mode: ViewMode;
+  }
+
+  let { path, stats, parseMs, settings, mode }: Props = $props();
+
+  const privacyLabel = $derived.by(() => {
+    if (stats.remoteImagesBlocked > 0) {
+      return `${stats.remoteImagesBlocked} remote img blocked`;
+    }
+    if (settings.remoteImages) {
+      return 'Remote images allowed';
+    }
+    return '0 remote requests';
+  });
+
+  const widthLabel = $derived.by(() => {
+    const vLabel = settings.viewerWidth === 'fluid' ? 'Fluid' : `${settings.viewerMaxWidth}px`;
+    const eLabel = settings.editorWidth === 'fluid' ? 'Fluid' : `${settings.editorMaxWidth}px`;
+    if (mode === 'viewer') return `Width: ${vLabel}`;
+    if (mode === 'editor') return `Editor: ${eLabel}`;
+    return `E:${eLabel} · V:${vLabel}`;
+  });
+</script>
+
+<footer class="statusbar" role="status">
+  <div class="status-left">
+    <span id="status-path">{path}</span>
+    <span class="status-dot" aria-hidden="true">&middot;</span>
+    <span id="status-privacy">{privacyLabel}</span>
+  </div>
+  <div class="status-right">
+    <span id="status-width">{widthLabel}</span>
+    <span class="status-dot" aria-hidden="true">&middot;</span>
+    <span id="status-readtime">{stats.readMinutes} min read</span>
+    <span class="status-dot" aria-hidden="true">&middot;</span>
+    <span id="status-words">{stats.words.toLocaleString()} words</span>
+    <span class="status-dot" aria-hidden="true">&middot;</span>
+    <span id="status-parse">{parseMs.toFixed(1)} ms parse</span>
+    <span class="status-dot" aria-hidden="true">&middot;</span>
+    <span class="offline-pill">
+      <span class="offline-led" aria-hidden="true"></span>
+      <span>Offline &middot; 0 requests</span>
+    </span>
+  </div>
+</footer>

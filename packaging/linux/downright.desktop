@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Downright
+Comment=Snappy offline Markdown viewer and editor
+Exec=downright %F
+Icon=downright
+Terminal=false
+Categories=Utility;TextEditor;Office;
+MimeType=text/markdown;text/x-markdown;
+StartupNotify=true
+StartupWMClass=downright

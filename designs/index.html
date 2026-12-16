@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Downright — Phase 2 Design Explorations</title>
+<style>
+  :root {
+    --bg: #0f1217;
+    --surface: #171c24;
+    --surface-2: #1f2631;
+    --border: #2c3545;
+    --text: #eef2f7;
+    --muted: #9aa7b8;
+    --accent: #60a5fa;
+    --accent-ink: #09111f;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: inherit; }
+
+  .shell {
+    max-width: 1380px;
+    margin: 0 auto;
+    padding: 28px 24px 40px;
+  }
+
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 24px;
+  }
+
+  .brand {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .brand h1 {
+    margin: 0;
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
+  .brand p {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+
+  .view-switch {
+    display: inline-flex;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 4px;
+    gap: 4px;
+  }
+
+  .view-btn {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    padding: 7px 14px;
+    border-radius: 7px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .view-btn[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  .view-btn:focus-visible,
+  .btn:focus-visible,
+  .preview-tab:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+  }
+
+  @media (max-width: 900px) {
+    .grid { grid-template-columns: 1fr; }
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .card-num {
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 0.78rem;
+    color: var(--accent);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .card h2 {
+    margin: 4px 0 0;
+    font-size: 1.2rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .mode-pill {
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 0.75rem;
+    color: var(--muted);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    padding: 4px 9px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  .card-desc {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.92rem;
+  }
+
+  .meta-list {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 0.88rem;
+    color: var(--text);
+    display: grid;
+    gap: 5px;
+  }
+
+  .swatches {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 4px;
+  }
+
+  .swatch-label {
+    font-size: 0.78rem;
+    color: var(--muted);
+    margin-right: 4px;
+  }
+
+  .swatch {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.78rem;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px 9px 3px 5px;
+  }
+
+  .dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.22);
+    flex: none;
+  }
+
+  .card-actions {
+    margin-top: auto;
+    padding-top: 8px;
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 9px 15px;
+    border-radius: 8px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  /* Inline Preview Switcher */
+  .preview-shell {
+    display: none;
+    flex-direction: column;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--surface);
+    height: calc(100vh - 150px);
+    min-height: 620px;
+  }
+
+  .preview-shell.is-active {
+    display: flex;
+  }
+
+  .grid.is-hidden {
+    display: none;
+  }
+
+  .preview-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+
+  .preview-tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .preview-tab {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+    padding: 6px 12px;
+    border-radius: 7px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .preview-tab[aria-selected="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  .preview-frame {
+    width: 100%;
+    flex: 1;
+    border: 0;
+    background: #fff;
+  }
+
+  .hint-bar {
+    margin-top: 20px;
+    font-size: 0.84rem;
+    color: var(--muted);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  code {
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 0.85em;
+    background: var(--surface-2);
+    padding: 2px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <h1>Downright · Phase 2 Design Explorations</h1>
+      <p>Go + Wails v3 &middot; Multi-window &amp; Tabs &middot; Offline &middot; Full Theming &middot; Zero Telemetry</p>
+    </div>
+    <div class="view-switch" role="group" aria-label="Gallery view mode">
+      <button type="button" class="view-btn" id="btn-grid-mode" aria-pressed="true">4-Card Overview</button>
+      <button type="button" class="view-btn" id="btn-inline-mode" aria-pressed="false">Inline Live Switcher</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="grid" id="cards-grid">
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-num">Attempt 01</div>
+            <h2>Editorial Ink &amp; Paper</h2>
+          </div>
+          <span class="mode-pill">Starts in Viewer</span>
+        </div>
+        <p class="card-desc">Serene, book-craft reading experience. Ultra-quiet borderless chrome that recedes behind generous serif-led typography and a subtle top hairline progress bar.</p>
+        <ul class="meta-list">
+          <li>Minimalist top bar + whisper pill (<code>Read &middot; Split &middot; Write</code>)</li>
+          <li>Independent Static / Fluid width controls for both Viewer and Editor</li>
+          <li>Collapsible left paper-matched TOC rail with vertical progress track</li>
+          <li>Centered editorial Settings sheet &amp; whisper bottom status bar</li>
+        </ul>
+        <div class="swatches">
+          <span class="swatch-label">Themes:</span>
+          <span class="swatch"><span class="dot" style="background:#FAF8F4"></span>Alabaster</span>
+          <span class="swatch"><span class="dot" style="background:#18181B"></span>Charcoal Ink</span>
+          <span class="swatch"><span class="dot" style="background:#F4ECD8"></span>Sepia Folio</span>
+          <span class="swatch"><span class="dot" style="background:#000000"></span>HC Print</span>
+        </div>
+        <div class="card-actions">
+          <a class="btn btn-primary" href="./01-editorial-paper/index.html">Open Fullscreen</a>
+          <button type="button" class="btn js-inline-open" data-src="./01-editorial-paper/index.html" data-idx="0">Preview Inline</button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-num">Attempt 02</div>
+            <h2>Precision Native Workbench</h2>
+          </div>
+          <span class="mode-pill">Starts in Split</span>
+        </div>
+        <p class="card-desc">Razor-sharp, keyboard-first developer desktop tool with crisp 1px borders, 3-step neutral surface hierarchy, keycap badges, and a working <code>&#8984;K</code> command palette.</p>
+        <ul class="meta-list">
+          <li>Two-tier micro-chrome (34px tab strip + 36px action bar)</li>
+          <li>Docked right-hand Outline/TOC inspector with live heading filter</li>
+          <li>Two-column Preferences modal &amp; split pane metadata headers</li>
+        </ul>
+        <div class="swatches">
+          <span class="swatch-label">Themes:</span>
+          <span class="swatch"><span class="dot" style="background:#0E1116"></span>Obsidian Slate</span>
+          <span class="swatch"><span class="dot" style="background:#F8FAFC"></span>Porcelain</span>
+          <span class="swatch"><span class="dot" style="background:#1A2029"></span>Nordic Steel</span>
+          <span class="swatch"><span class="dot" style="background:#FDF6E3"></span>Solarized</span>
+        </div>
+        <div class="card-actions">
+          <a class="btn btn-primary" href="./02-precision-workbench/index.html">Open Fullscreen</a>
+          <button type="button" class="btn js-inline-open" data-src="./02-precision-workbench/index.html" data-idx="1">Preview Inline</button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-num">Attempt 03</div>
+            <h2>Zen Minimal &amp; Floating Command</h2>
+          </div>
+          <span class="mode-pill">Starts in Split</span>
+        </div>
+        <p class="card-desc">Edge-to-edge full-bleed canvas with frosted-glass floating islands. Zero permanent heavy toolbars; overlays float without shifting your reading column.</p>
+        <ul class="meta-list">
+          <li>Slim 32px translucent top tab strip + collapsible bottom glass dock</li>
+          <li>Floating overlay TOC card over left margin (zero column reflow)</li>
+          <li>Live slide-over Settings drawer updates visible document beside it</li>
+        </ul>
+        <div class="swatches">
+          <span class="swatch-label">Themes:</span>
+          <span class="swatch"><span class="dot" style="background:#FFFFFF"></span>Daylight Frost</span>
+          <span class="swatch"><span class="dot" style="background:#0B0F17"></span>Midnight Glass</span>
+          <span class="swatch"><span class="dot" style="background:#0E1612"></span>Forest Moss</span>
+          <span class="swatch"><span class="dot" style="background:#14101D"></span>Amethyst Dusk</span>
+        </div>
+        <div class="card-actions">
+          <a class="btn btn-primary" href="./03-command-glass/index.html">Open Fullscreen</a>
+          <button type="button" class="btn js-inline-open" data-src="./03-command-glass/index.html" data-idx="2">Preview Inline</button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <div class="card-num">Attempt 04</div>
+            <h2>Swiss Grid &amp; Technical Signal</h2>
+          </div>
+          <span class="mode-pill">Starts in Split</span>
+        </div>
+        <p class="card-desc">Dieter Rams / Braun industrial discipline meets Swiss typographic grids. Sharp geometry, decisive 1px/2px rules, left command rail, and live signal readouts.</p>
+        <ul class="meta-list">
+          <li>Left 50px vertical command rail + indexed top tab strip (<code>01</code>, <code>02</code>)</li>
+          <li>Numbered TOC column with right-aligned source line numbers (<code>L001</code>)</li>
+          <li>Bottom technical bar showing parse ms, HTML mode, image &amp; sync state</li>
+        </ul>
+        <div class="swatches">
+          <span class="swatch-label">Themes:</span>
+          <span class="swatch"><span class="dot" style="background:#F4F2ED"></span>Braun Bone</span>
+          <span class="swatch"><span class="dot" style="background:#0B0C0D"></span>Phosphor</span>
+          <span class="swatch"><span class="dot" style="background:#FFFFFF"></span>Blueprint</span>
+          <span class="swatch"><span class="dot" style="background:#14171A"></span>Charcoal</span>
+        </div>
+        <div class="card-actions">
+          <a class="btn btn-primary" href="./04-swiss-signal/index.html">Open Fullscreen</a>
+          <button type="button" class="btn js-inline-open" data-src="./04-swiss-signal/index.html" data-idx="3">Preview Inline</button>
+        </div>
+      </article>
+    </section>
+
+    <section class="preview-shell" id="preview-shell" aria-label="Inline design switcher">
+      <div class="preview-bar">
+        <div class="preview-tabs" role="tablist">
+          <button type="button" class="preview-tab" role="tab" aria-selected="true" data-src="./01-editorial-paper/index.html">01 Editorial Paper</button>
+          <button type="button" class="preview-tab" role="tab" aria-selected="false" data-src="./02-precision-workbench/index.html">02 Precision Workbench</button>
+          <button type="button" class="preview-tab" role="tab" aria-selected="false" data-src="./03-command-glass/index.html">03 Command Glass</button>
+          <button type="button" class="preview-tab" role="tab" aria-selected="false" data-src="./04-swiss-signal/index.html">04 Swiss Signal</button>
+        </div>
+        <a class="btn" id="inline-popout" href="./01-editorial-paper/index.html">Open Current Fullscreen &nearr;</a>
+      </div>
+      <iframe class="preview-frame" id="preview-frame" title="Live design prototype preview" src="about:blank"></iframe>
+    </section>
+
+    <div class="hint-bar">
+      <span>100% offline prototypes &middot; Works directly over <code>file://</code> or local HTTP</span>
+      <span>Shortcuts inside every prototype: <code>&#8984;/Ctrl+1/2/3</code> Modes &middot; <code>&#8984;/Ctrl+\</code> TOC &middot; <code>&#8984;/Ctrl+F</code> Find &middot; <code>&#8984;/Ctrl+,</code> Settings</span>
+    </div>
+  </main>
+</div>
+
+<script>
+(function () {
+  var btnGrid = document.getElementById('btn-grid-mode');
+  var btnInline = document.getElementById('btn-inline-mode');
+  var cardsGrid = document.getElementById('cards-grid');
+  var previewShell = document.getElementById('preview-shell');
+  var previewFrame = document.getElementById('preview-frame');
+  var inlinePopout = document.getElementById('inline-popout');
+  var tabs = document.querySelectorAll('.preview-tab');
+
+  function activateInline(idx) {
+    btnGrid.setAttribute('aria-pressed', 'false');
+    btnInline.setAttribute('aria-pressed', 'true');
+    cardsGrid.classList.add('is-hidden');
+    previewShell.classList.add('is-active');
+    var target = tabs[idx] || tabs[0];
+    for (var i = 0; i < tabs.length; i++) {
+      tabs[i].setAttribute('aria-selected', tabs[i] === target ? 'true' : 'false');
+    }
+    var src = target.getAttribute('data-src');
+    if (previewFrame.getAttribute('src') !== src) {
+      previewFrame.setAttribute('src', src);
+    }
+    inlinePopout.setAttribute('href', src);
+  }
+
+  function activateGrid() {
+    btnGrid.setAttribute('aria-pressed', 'true');
+    btnInline.setAttribute('aria-pressed', 'false');
+    cardsGrid.classList.remove('is-hidden');
+    previewShell.classList.remove('is-active');
+  }
+
+  btnGrid.addEventListener('click', activateGrid);
+  btnInline.addEventListener('click', function () {
+    var curIdx = 0;
+    for (var i = 0; i < tabs.length; i++) {
+      if (tabs[i].getAttribute('aria-selected') === 'true') curIdx = i;
+    }
+    activateInline(curIdx);
+  });
+
+  for (var i = 0; i < tabs.length; i++) {
+    (function (idx) {
+      tabs[idx].addEventListener('click', function () {
+        activateInline(idx);
+      });
+    })(i);
+  }
+
+  var inlineBtns = document.querySelectorAll('.js-inline-open');
+  for (var j = 0; j < inlineBtns.length; j++) {
+    inlineBtns[j].addEventListener('click', function () {
+      var idx = Number(this.getAttribute('data-idx') || 0);
+      activateInline(idx);
+    });
+  }
+})();
+</script>
+</body>
+</html>

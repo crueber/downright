@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Downright app icon">
+  <defs>
+    <linearGradient id="dr-bg-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#252420"/>
+      <stop offset="100%" stop-color="#1C1B18"/>
+    </linearGradient>
+    <linearGradient id="dr-ribbon-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#C2452B"/>
+      <stop offset="100%" stop-color="#A3351F"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Warm charcoal squircle body -->
+  <rect x="64" y="64" width="896" height="896" rx="204" fill="url(#dr-bg-grad)"/>
+  <rect x="68" y="68" width="888" height="888" rx="200" fill="none" stroke="#36342E" stroke-width="4"/>
+
+  <!-- Soft drop shadow behind open split folio -->
+  <rect x="212" y="304" width="600" height="436" rx="34" fill="#0E0D0B" fill-opacity="0.34"/>
+
+  <!-- Warm alabaster open split folio -->
+  <rect x="212" y="294" width="600" height="436" rx="34" fill="#FAF8F4"/>
+
+  <!-- Left pane: Markdown source bars -->
+  <rect x="270" y="424" width="96" height="22" rx="11" fill="#C5BEB4"/>
+  <rect x="270" y="492" width="168" height="22" rx="11" fill="#C5BEB4"/>
+  <rect x="270" y="560" width="132" height="22" rx="11" fill="#C5BEB4"/>
+
+  <!-- Right pane: Editorial rendered heading & prose bars -->
+  <rect x="586" y="420" width="128" height="32" rx="3" fill="#1C1B18"/>
+  <rect x="586" y="494" width="170" height="22" rx="3" fill="#8E8B85"/>
+  <rect x="586" y="560" width="124" height="22" rx="3" fill="#8E8B85"/>
+
+  <!-- Subtle spine crease shadows flanking the bookmark ribbon -->
+  <rect x="470" y="294" width="8" height="436" fill="#1C1B18" fill-opacity="0.07"/>
+  <rect x="546" y="294" width="8" height="436" fill="#1C1B18" fill-opacity="0.07"/>
+
+  <!-- Center terracotta downward bookmark chevron ribbon -->
+  <path d="M478 294 H546 V764 L512 798 L478 764 Z" fill="url(#dr-ribbon-grad)"/>
+</svg>

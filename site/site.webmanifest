@@ -1,0 +1,16 @@
+{
+  "name": "Downright",
+  "short_name": "Downright",
+  "description": "Snappy offline Markdown viewer and editor built with Go and Wails v3.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#FAF8F4",
+  "theme_color": "#FAF8F4",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

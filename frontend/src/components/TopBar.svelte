@@ -1,0 +1,280 @@
+<script lang="ts">
+  import type { TabDocument, ThemeInfo, ViewMode } from '../lib/types';
+
+  interface Props {
+    tabs: TabDocument[];
+    activeTabId: string;
+    mode: ViewMode;
+    tocOpen: boolean;
+    findOpen: boolean;
+    settingsOpen: boolean;
+    themeMenuOpen: boolean;
+    activeTheme: ThemeInfo;
+    isFluidActive: boolean;
+    widthTooltip: string;
+    readProgressPct: number;
+    onSelectTab: (id: string) => void;
+    onCloseTab: (id: string) => void;
+    onNewTab: () => void;
+    onOpenFile: () => void;
+    onOpenStressDoc: () => void;
+    onSetMode: (mode: ViewMode) => void;
+    onToggleToc: () => void;
+    onToggleFind: () => void;
+    onToggleWidth: () => void;
+    onToggleThemeMenu: () => void;
+    onExportHtml: () => void;
+    onPrint: () => void;
+    onOpenSettings: () => void;
+  }
+
+  let {
+    tabs,
+    activeTabId,
+    mode,
+    tocOpen,
+    findOpen,
+    settingsOpen,
+    themeMenuOpen,
+    activeTheme,
+    isFluidActive,
+    widthTooltip,
+    readProgressPct,
+    onSelectTab,
+    onCloseTab,
+    onNewTab,
+    onOpenFile,
+    onOpenStressDoc,
+    onSetMode,
+    onToggleToc,
+    onToggleFind,
+    onToggleWidth,
+    onToggleThemeMenu,
+    onExportHtml,
+    onPrint,
+    onOpenSettings
+  }: Props = $props();
+
+  function handleTabKeydown(ev: KeyboardEvent, tabId: string) {
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault();
+      onSelectTab(tabId);
+    }
+  }
+</script>
+
+<header class="topbar">
+  <div class="topbar-left">
+    <span class="brand-mark" title="Downright — Editorial Markdown">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span>Downright</span>
+    </span>
+    <span class="topbar-sep" aria-hidden="true"></span>
+
+    <nav class="tab-strip" aria-label="Open documents">
+      {#each tabs as tab (tab.id)}
+        <div
+          class="tab-item"
+          class:is-active={tab.id === activeTabId}
+          role="tab"
+          aria-selected={tab.id === activeTabId}
+          tabindex="0"
+          title={tab.path || tab.title}
+          onclick={() => onSelectTab(tab.id)}
+          onkeydown={(ev) => handleTabKeydown(ev, tab.id)}
+        >
+          {#if tab.dirty}
+            <span class="tab-dirty" aria-label="Unsaved changes"></span>
+          {/if}
+          <span class="tab-title">{tab.title}</span>
+          {#if tabs.length > 1}
+            <button
+              type="button"
+              class="tab-close"
+              aria-label={`Close ${tab.title}`}
+              onclick={(ev) => {
+                ev.stopPropagation();
+                onCloseTab(tab.id);
+              }}
+            >
+              &times;
+            </button>
+          {/if}
+        </div>
+      {/each}
+    </nav>
+
+    <button
+      type="button"
+      class="tab-action-btn"
+      id="btn-new-tab"
+      title="New document (⌘/Ctrl+N)"
+      aria-label="New document"
+      onclick={onNewTab}
+    >
+      +
+    </button>
+    <button
+      type="button"
+      class="tab-action-btn"
+      id="btn-open-file"
+      title="Open Markdown file (⌘/Ctrl+O)"
+      onclick={onOpenFile}
+    >
+      Open&hellip;
+    </button>
+    <button
+      type="button"
+      class="tab-action-btn tab-stress-btn"
+      id="btn-stress-doc"
+      title="Open 400 KB Stress Test document"
+      onclick={onOpenStressDoc}
+    >
+      400 KB Stress
+    </button>
+  </div>
+
+  <div class="topbar-right">
+    <div class="mode-pill" role="group" aria-label="View mode">
+      <button
+        type="button"
+        class="mode-btn"
+        class:is-active={mode === 'viewer'}
+        id="mode-viewer"
+        title="Read mode (⌘/Ctrl+1)"
+        onclick={() => onSetMode('viewer')}
+      >
+        Read
+      </button>
+      <button
+        type="button"
+        class="mode-btn"
+        class:is-active={mode === 'split'}
+        id="mode-split"
+        title="Split mode (⌘/Ctrl+2)"
+        onclick={() => onSetMode('split')}
+      >
+        Split
+      </button>
+      <button
+        type="button"
+        class="mode-btn"
+        class:is-active={mode === 'editor'}
+        id="mode-editor"
+        title="Write mode (⌘/Ctrl+3)"
+        onclick={() => onSetMode('editor')}
+      >
+        Write
+      </button>
+    </div>
+
+    <div class="icon-group">
+      <button
+        type="button"
+        class="icon-btn"
+        id="btn-toc"
+        aria-pressed={tocOpen}
+        title="Toggle outline (⌘/Ctrl+\)"
+        aria-label="Toggle outline"
+        onclick={onToggleToc}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <line x1="8" y1="6" x2="21" y2="6" /><line x1="8" y1="12" x2="21" y2="12" /><line x1="8" y1="18" x2="21" y2="18" />
+          <circle cx="4" cy="6" r="1" /><circle cx="4" cy="12" r="1" /><circle cx="4" cy="18" r="1" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="icon-btn"
+        id="btn-find"
+        aria-pressed={findOpen}
+        title="Find in document (⌘/Ctrl+F)"
+        aria-label="Find in document"
+        onclick={onToggleFind}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" /><line x1="20" y1="20" x2="16.2" y2="16.2" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="icon-btn"
+        class:is-active={isFluidActive}
+        id="btn-width-toggle"
+        aria-pressed={isFluidActive}
+        title={widthTooltip}
+        aria-label="Toggle fluid or static width"
+        onclick={onToggleWidth}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="4" y1="5" x2="4" y2="19" /><line x1="20" y1="5" x2="20" y2="19" />
+          <polyline points="9 9 6 12 9 15" /><polyline points="15 9 18 12 15 15" />
+          <line x1="6.5" y1="12" x2="17.5" y2="12" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="icon-btn theme-btn"
+        id="btn-theme"
+        aria-haspopup="true"
+        aria-expanded={themeMenuOpen}
+        title="Theme & Typography"
+        aria-label="Choose theme"
+        onclick={(ev) => {
+          ev.stopPropagation();
+          onToggleThemeMenu();
+        }}
+      >
+        <span class="theme-swatch-dot" aria-hidden="true"></span>
+        <span>{activeTheme.shortName}</span>
+      </button>
+
+      <button
+        type="button"
+        class="icon-btn"
+        id="btn-export"
+        title="Export standalone HTML"
+        aria-label="Export standalone HTML"
+        onclick={onExportHtml}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="icon-btn"
+        id="btn-print"
+        title="Print document"
+        aria-label="Print document"
+        onclick={onPrint}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="6 9 6 2 18 2 18 9" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><rect x="6" y="14" width="12" height="8" />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="icon-btn"
+        id="btn-settings"
+        aria-pressed={settingsOpen}
+        title="Settings (⌘/Ctrl+,)"
+        aria-label="Settings"
+        onclick={onOpenSettings}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="read-progress-track" aria-hidden="true">
+    <div class="read-progress-fill" style={`width: ${readProgressPct.toFixed(1)}%`}></div>
+  </div>
+</header>

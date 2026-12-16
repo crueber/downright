@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Downright — App Icon Concepts (5 Explorations)</title>
+  <style>
+    :root {
+      --dr-bg: #FAF8F4;
+      --dr-surface: #FFFDF9;
+      --dr-surface-2: #F1EDE4;
+      --dr-text: #1C1B18;
+      --dr-muted: #59564E;
+      --dr-border: #DDD7CB;
+      --dr-border-subtle: #EAE5DA;
+      --dr-accent: #8C3B2B;
+      --font-serif: "Iowan Old Style", "Charter", Georgia, serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 40px 28px 72px;
+      background: var(--dr-bg);
+      color: var(--dr-text);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .wrap {
+      max-width: 1220px;
+      margin: 0 auto;
+    }
+
+    header {
+      border-bottom: 1px solid var(--dr-border);
+      padding-bottom: 20px;
+      margin-bottom: 28px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .eyebrow {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      color: var(--dr-accent);
+      margin-bottom: 6px;
+    }
+
+    h1 {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-size: 32px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      margin: 6px 0 0;
+      color: var(--dr-muted);
+      font-size: 15px;
+      line-height: 1.5;
+      max-width: 68ch;
+    }
+
+    .back-link {
+      color: var(--dr-accent);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 7px 12px;
+      border: 1px solid var(--dr-border);
+      border-radius: 7px;
+      background: var(--dr-surface);
+    }
+    .back-link:hover {
+      background: var(--dr-surface-2);
+    }
+
+    .dock-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 18px;
+      margin-bottom: 32px;
+    }
+
+    .dock-card {
+      border: 1px solid var(--dr-border);
+      border-radius: 14px;
+      padding: 16px 20px;
+      background: var(--dr-surface);
+    }
+
+    .dock-card.is-dark {
+      background: #18181B;
+      border-color: #34343B;
+      color: #EBEAE4;
+    }
+
+    .dock-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--dr-muted);
+      margin-bottom: 12px;
+    }
+    .dock-card.is-dark .dock-label {
+      color: #A5A39B;
+    }
+
+    .dock-pill {
+      display: flex;
+      align-items: center;
+      justify-content: space-around;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: 18px;
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid rgba(28, 27, 24, 0.10);
+      box-shadow: 0 8px 24px rgba(28, 27, 24, 0.08);
+    }
+
+    .dock-card.is-dark .dock-pill {
+      background: rgba(38, 38, 44, 0.85);
+      border-color: rgba(255, 255, 255, 0.10);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    .dock-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: inherit;
+    }
+
+    .dock-item img {
+      width: 56px;
+      height: 56px;
+      border-radius: 12px;
+      object-fit: cover;
+      background: #ffffff;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 20px;
+    }
+
+    .concept {
+      background: var(--dr-surface);
+      border: 1px solid var(--dr-border);
+      border-radius: 14px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .hero-stage {
+      background: #FFFFFF;
+      border-bottom: 1px solid var(--dr-border-subtle);
+      padding: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .hero-stage img {
+      width: 240px;
+      height: 240px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .concept-body {
+      padding: 18px 20px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1 1 auto;
+    }
+
+    .concept-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .concept-num {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--dr-accent);
+      background: rgba(140, 59, 43, 0.10);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    h2 {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-size: 20px;
+      font-weight: 700;
+    }
+
+    .concept-desc {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--dr-muted);
+    }
+
+    .sizes-row {
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--dr-border-subtle);
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .size-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .size-box span {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--dr-muted);
+    }
+
+    .size-box img {
+      display: block;
+      background: #FFFFFF;
+      border-radius: 22%;
+      border: 1px solid var(--dr-border-subtle);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <div class="eyebrow">Downright Brand Exploration</div>
+        <h1>App Icon Concepts (01 — 05)</h1>
+        <p class="subtitle">
+          Five distinct macOS squircle icon studies tailored to Downright's Editorial Ink &amp; Paper aesthetic and strictly offline engineering character. Pick a concept to lock into <code>assets/brand/icon.svg</code>, platform installers, and the upgraded README social card.
+        </p>
+      </div>
+      <a class="back-link" href="../index.html">← Design Prototypes</a>
+    </header>
+
+    <section class="dock-strip" aria-label="Simulated Dock Previews">
+      <div class="dock-card">
+        <div class="dock-label">Alabaster / Light Dock Comparison (56 px)</div>
+        <div class="dock-pill">
+          <div class="dock-item"><img src="01-markdown-arrow-monogram.png" alt="Concept 01"><span>01</span></div>
+          <div class="dock-item"><img src="02-split-folio-ribbon.png" alt="Concept 02"><span>02</span></div>
+          <div class="dock-item"><img src="03-swift-editorial-nib.png" alt="Concept 03"><span>03</span></div>
+          <div class="dock-item"><img src="04-frosted-glass-folio.png" alt="Concept 04"><span>04</span></div>
+          <div class="dock-item"><img src="05-terracotta-editorial-seal.png" alt="Concept 05"><span>05</span></div>
+        </div>
+      </div>
+
+      <div class="dock-card is-dark">
+        <div class="dock-label">Charcoal / Dark Dock Comparison (56 px)</div>
+        <div class="dock-pill">
+          <div class="dock-item"><img src="01-markdown-arrow-monogram.png" alt="Concept 01"><span>01</span></div>
+          <div class="dock-item"><img src="02-split-folio-ribbon.png" alt="Concept 02"><span>02</span></div>
+          <div class="dock-item"><img src="03-swift-editorial-nib.png" alt="Concept 03"><span>03</span></div>
+          <div class="dock-item"><img src="04-frosted-glass-folio.png" alt="Concept 04"><span>04</span></div>
+          <div class="dock-item"><img src="05-terracotta-editorial-seal.png" alt="Concept 05"><span>05</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="grid" aria-label="Icon Concepts">
+      <article class="concept">
+        <div class="hero-stage"><img src="01-markdown-arrow-monogram.png" alt="01 Markdown Arrow Monogram"></div>
+        <div class="concept-body">
+          <div class="concept-head">
+            <h2>01 · Markdown Arrow Monogram</h2>
+            <span class="concept-num">Flat Geometric</span>
+          </div>
+          <p class="concept-desc">
+            Matte warm charcoal squircle framing a chamfered alabaster <strong>D</strong> silhouette pierced by a bold downward terracotta arrow above a horizon baseline. Clean, sharp flat vector style alongside Metis and The Agentic Apple.
+          </p>
+          <div class="sizes-row">
+            <div class="size-box"><img src="01-markdown-arrow-monogram.png" width="96" height="96" alt=""><span>96px</span></div>
+            <div class="size-box"><img src="01-markdown-arrow-monogram.png" width="64" height="64" alt=""><span>64px</span></div>
+            <div class="size-box"><img src="01-markdown-arrow-monogram.png" width="32" height="32" alt=""><span>32px</span></div>
+            <div class="size-box"><img src="01-markdown-arrow-monogram.png" width="16" height="16" alt=""><span>16px</span></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="concept">
+        <div class="hero-stage"><img src="02-split-folio-ribbon.png" alt="02 Editorial Split Folio"></div>
+        <div class="concept-body">
+          <div class="concept-head">
+            <h2>02 · Editorial Split Folio</h2>
+            <span class="concept-num">UI Signature</span>
+          </div>
+          <p class="concept-desc">
+            Crisp alabaster open folio set in warm charcoal, divided cleanly into source lines on the left and rendered editorial prose on the right by a terracotta downward bookmark chevron.
+          </p>
+          <div class="sizes-row">
+            <div class="size-box"><img src="02-split-folio-ribbon.png" width="96" height="96" alt=""><span>96px</span></div>
+            <div class="size-box"><img src="02-split-folio-ribbon.png" width="64" height="64" alt=""><span>64px</span></div>
+            <div class="size-box"><img src="02-split-folio-ribbon.png" width="32" height="32" alt=""><span>32px</span></div>
+            <div class="size-box"><img src="02-split-folio-ribbon.png" width="16" height="16" alt=""><span>16px</span></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="concept">
+        <div class="hero-stage"><img src="03-swift-editorial-nib.png" alt="03 Swift Editorial Nib"></div>
+        <div class="concept-body">
+          <div class="concept-head">
+            <h2>03 · Swift Editorial Nib</h2>
+            <span class="concept-num">Precision Speed</span>
+          </div>
+          <p class="concept-desc">
+            Architectural warm ivory fountain pen nib in obsidian slate, whose central slit and breather diamond form a sharp downward chevron over a warm coral-terracotta nib collar and horizontal ink rule.
+          </p>
+          <div class="sizes-row">
+            <div class="size-box"><img src="03-swift-editorial-nib.png" width="96" height="96" alt=""><span>96px</span></div>
+            <div class="size-box"><img src="03-swift-editorial-nib.png" width="64" height="64" alt=""><span>64px</span></div>
+            <div class="size-box"><img src="03-swift-editorial-nib.png" width="32" height="32" alt=""><span>32px</span></div>
+            <div class="size-box"><img src="03-swift-editorial-nib.png" width="16" height="16" alt=""><span>16px</span></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="concept">
+        <div class="hero-stage"><img src="04-frosted-glass-folio.png" alt="04 Frosted Glass Folio"></div>
+        <div class="concept-body">
+          <div class="concept-head">
+            <h2>04 · Luminous Frosted Glass</h2>
+            <span class="concept-num">Tactile Glass</span>
+          </div>
+          <p class="concept-desc">
+            Midnight obsidian squircle holding translucent frosted-glass split pages with crisp inner rim lighting and a glowing warm terracotta-to-amber downward Markdown chevron along the spine.
+          </p>
+          <div class="sizes-row">
+            <div class="size-box"><img src="04-frosted-glass-folio.png" width="96" height="96" alt=""><span>96px</span></div>
+            <div class="size-box"><img src="04-frosted-glass-folio.png" width="64" height="64" alt=""><span>64px</span></div>
+            <div class="size-box"><img src="04-frosted-glass-folio.png" width="32" height="32" alt=""><span>32px</span></div>
+            <div class="size-box"><img src="04-frosted-glass-folio.png" width="16" height="16" alt=""><span>16px</span></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="concept">
+        <div class="hero-stage"><img src="05-terracotta-editorial-seal.png" alt="05 Terracotta Editorial Seal"></div>
+        <div class="concept-body">
+          <div class="concept-head">
+            <h2>05 · Bold Terracotta Stamp</h2>
+            <span class="concept-num">High Contrast</span>
+          </div>
+          <p class="concept-desc">
+            Saturated matte editorial terracotta-rust squircle with heavy warm alabaster geometry — unmistakable color block and silhouette in a crowded Dock, echoing Scríobh's bold stamp clarity.
+          </p>
+          <div class="sizes-row">
+            <div class="size-box"><img src="05-terracotta-editorial-seal.png" width="96" height="96" alt=""><span>96px</span></div>
+            <div class="size-box"><img src="05-terracotta-editorial-seal.png" width="64" height="64" alt=""><span>64px</span></div>
+            <div class="size-box"><img src="05-terracotta-editorial-seal.png" width="32" height="32" alt=""><span>32px</span></div>
+            <div class="size-box"><img src="05-terracotta-editorial-seal.png" width="16" height="16" alt=""><span>16px</span></div>
+          </div>
+        </div>
+      </article>
+    </section>
+  </div>
+</body>
+</html>

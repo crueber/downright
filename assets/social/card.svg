@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="Downright — Snappy offline Markdown viewer and editor">
+  <defs>
+    <linearGradient id="card-icon-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#252420"/>
+      <stop offset="100%" stop-color="#1C1B18"/>
+    </linearGradient>
+    <linearGradient id="card-icon-ribbon" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#C2452B"/>
+      <stop offset="100%" stop-color="#A3351F"/>
+    </linearGradient>
+    <clipPath id="preview-win-clip">
+      <rect x="556" y="66" width="584" height="498" rx="14"/>
+    </clipPath>
+  </defs>
+
+  <!-- Editorial Alabaster Canvas & Terracotta Top Accent Rule -->
+  <rect width="1200" height="630" fill="#FAF8F4"/>
+  <rect x="0" y="0" width="1200" height="8" fill="#8C3B2B"/>
+
+  <!-- Subtle right-half paper warmth behind window showcase -->
+  <rect x="520" y="8" width="680" height="622" fill="#F5F1E8" fill-opacity="0.55"/>
+  <line x1="520" y1="8" x2="520" y2="630" stroke="#EAE5DA" stroke-width="1"/>
+
+  <!-- Left Column: Brand Mark, Title, Tagline, Spec Pills & Origin -->
+  <!-- Locked Split Folio Ribbon Icon (from assets/brand/icon.svg) -->
+  <rect x="64" y="82" width="94" height="94" rx="22" fill="#1C1B18" fill-opacity="0.14"/>
+  <g transform="translate(57, 69) scale(0.105)">
+    <rect x="64" y="64" width="896" height="896" rx="204" fill="url(#card-icon-bg)"/>
+    <rect x="68" y="68" width="888" height="888" rx="200" fill="none" stroke="#36342E" stroke-width="6"/>
+    <rect x="212" y="304" width="600" height="436" rx="34" fill="#0E0D0B" fill-opacity="0.34"/>
+    <rect x="212" y="294" width="600" height="436" rx="34" fill="#FAF8F4"/>
+    <rect x="270" y="424" width="96" height="22" rx="11" fill="#C5BEB4"/>
+    <rect x="270" y="492" width="168" height="22" rx="11" fill="#C5BEB4"/>
+    <rect x="270" y="560" width="132" height="22" rx="11" fill="#C5BEB4"/>
+    <rect x="586" y="420" width="128" height="32" rx="3" fill="#1C1B18"/>
+    <rect x="586" y="494" width="170" height="22" rx="3" fill="#8E8B85"/>
+    <rect x="586" y="560" width="124" height="22" rx="3" fill="#8E8B85"/>
+    <path d="M478 294 H546 V764 L512 798 L478 764 Z" fill="url(#card-icon-ribbon)"/>
+  </g>
+
+  <text x="64" y="252" fill="#1C1B18" font-family="'Iowan Old Style', Charter, Georgia, serif" font-size="74" font-weight="700" letter-spacing="-1.6">Downright</text>
+
+  <text x="64" y="302" fill="#59564E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="25" font-weight="500">Snappy offline Markdown</text>
+  <text x="64" y="338" fill="#59564E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="25" font-weight="500">viewer, editor, and split view.</text>
+
+  <!-- Spec Pills -->
+  <rect x="64" y="380" width="134" height="34" rx="17" fill="#F1EDE4" stroke="#DDD7CB" stroke-width="1.5"/>
+  <text x="131" y="402" text-anchor="middle" fill="#1C1B18" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="600">Go + Wails v3</text>
+
+  <rect x="208" y="380" width="136" height="34" rx="17" fill="#F1EDE4" stroke="#DDD7CB" stroke-width="1.5"/>
+  <text x="276" y="402" text-anchor="middle" fill="#8C3B2B" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="700">&lt;50ms · 500KB</text>
+
+  <rect x="354" y="380" width="140" height="34" rx="17" fill="#F1EDE4" stroke="#DDD7CB" stroke-width="1.5"/>
+  <text x="424" y="402" text-anchor="middle" fill="#1C1B18" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="600">Zero Telemetry</text>
+
+  <line x1="64" y1="504" x2="480" y2="504" stroke="#EAE5DA" stroke-width="1.5"/>
+  <text x="64" y="550" fill="#8C3B2B" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="20" font-weight="600">github.com/crueber/downright</text>
+
+  <!-- Right Column: Editorial Ink & Paper Split Mode Window Card -->
+  <rect x="556" y="76" width="584" height="498" rx="16" fill="#1C1B18" fill-opacity="0.08"/>
+  <rect x="556" y="70" width="584" height="498" rx="15" fill="#1C1B18" fill-opacity="0.05"/>
+  <rect x="556" y="66" width="584" height="498" rx="14" fill="#FFFDF9" stroke="#DDD7CB" stroke-width="1.5"/>
+
+  <g clip-path="url(#preview-win-clip)">
+    <!-- Window Topbar -->
+    <rect x="556" y="66" width="584" height="40" fill="#FAF8F4"/>
+    <line x1="556" y1="106" x2="1140" y2="106" stroke="#EAE5DA" stroke-width="1"/>
+    <circle cx="578" cy="86" r="4.5" fill="#D4C9B8"/>
+    <circle cx="594" cy="86" r="4.5" fill="#D4C9B8"/>
+    <circle cx="610" cy="86" r="4.5" fill="#D4C9B8"/>
+
+    <!-- Active Tab -->
+    <rect x="630" y="72" width="90" height="28" rx="6" fill="#F1EDE4"/>
+    <text x="675" y="90" text-anchor="middle" fill="#1C1B18" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12" font-weight="600">README.md</text>
+    <rect x="642" y="103" width="66" height="2" rx="1" fill="#8C3B2B"/>
+
+    <!-- Mode Pill (Read | Split | Write) -->
+    <rect x="974" y="74" width="150" height="24" rx="12" fill="#F1EDE4" stroke="#DDD7CB" stroke-width="1"/>
+    <text x="1001" y="90" text-anchor="middle" fill="#59564E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="500">Read</text>
+    <rect x="1026" y="76" width="46" height="20" rx="10" fill="#FFFDF9" stroke="#DDD7CB" stroke-width="1"/>
+    <text x="1049" y="90" text-anchor="middle" fill="#1C1B18" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="700">Split</text>
+    <text x="1098" y="90" text-anchor="middle" fill="#59564E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="500">Write</text>
+
+    <!-- Left Editor Pane (Source CodeMirror 6 view) -->
+    <rect x="556" y="106" width="276" height="426" fill="#FAF8F4"/>
+    <g font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">
+      <text x="572" y="138" fill="#8E897F">1</text>
+      <text x="572" y="162" fill="#8E897F">2</text>
+      <text x="572" y="186" fill="#8E897F">3</text>
+      <text x="572" y="210" fill="#8E897F">4</text>
+      <text x="572" y="234" fill="#8E897F">5</text>
+      <text x="572" y="258" fill="#8E897F">6</text>
+      <text x="572" y="282" fill="#8E897F">7</text>
+      <text x="572" y="306" fill="#8E897F">8</text>
+      <text x="572" y="330" fill="#8E897F">9</text>
+      <text x="568" y="354" fill="#8E897F">10</text>
+      <text x="568" y="378" fill="#8E897F">11</text>
+      <text x="568" y="402" fill="#8E897F">12</text>
+      <text x="568" y="426" fill="#8E897F">13</text>
+      <text x="568" y="450" fill="#8E897F">14</text>
+
+      <!-- Active Line Tint -->
+      <rect x="590" y="122" width="242" height="22" fill="#8C3B2B" fill-opacity="0.08"/>
+
+      <text x="598" y="138" fill="#8C3B2B" font-weight="700"># Downright</text>
+      <text x="598" y="186" fill="#1C1B18">Built in **Go 1.27** + Wails.</text>
+      <text x="598" y="234" fill="#2B5B84" font-weight="600">&gt; [!TIP]</text>
+      <text x="598" y="258" fill="#6E6A61" font-style="italic">&gt; 500 KB rendered in 36 ms</text>
+      <text x="598" y="306" fill="#2A6F4E">```go</text>
+      <text x="598" y="330" fill="#8C3B2B" font-weight="600">func <tspan fill="#2B5B84">Render</tspan><tspan fill="#1C1B18">(s </tspan><tspan fill="#2B5B84">string</tspan><tspan fill="#1C1B18">) {</tspan></text>
+      <text x="598" y="354" fill="#1C1B18">  return md.Parse(s)</text>
+      <text x="598" y="378" fill="#1C1B18">}</text>
+      <text x="598" y="402" fill="#2A6F4E">```</text>
+      <text x="598" y="450" fill="#2A6F4E">- [x] <tspan fill="#1C1B18">Zero telemetry</tspan></text>
+    </g>
+
+    <!-- Center Split Sash with Terracotta Center Hairline -->
+    <rect x="832" y="106" width="6" height="426" fill="#F1EDE4"/>
+    <line x1="835" y1="106" x2="835" y2="532" stroke="#8C3B2B" stroke-width="1.5" stroke-opacity="0.65"/>
+
+    <!-- Right Preview Pane (Rendered Editorial Prose) -->
+    <rect x="838" y="106" width="302" height="426" fill="#FFFDF9"/>
+
+    <text x="862" y="148" fill="#1C1B18" font-family="'Iowan Old Style', Charter, Georgia, serif" font-size="25" font-weight="700">Downright</text>
+    <line x1="862" y1="160" x2="1116" y2="160" stroke="#EAE5DA" stroke-width="1"/>
+    <text x="862" y="186" fill="#1C1B18" font-family="'Iowan Old Style', Charter, Georgia, serif" font-size="14">Built in <tspan font-weight="700">Go 1.27</tspan> + Wails.</text>
+
+    <!-- TIP Callout Box -->
+    <rect x="862" y="206" width="254" height="58" rx="6" fill="#EFF5F1"/>
+    <rect x="862" y="206" width="3.5" height="58" rx="1.5" fill="#2A6F4E"/>
+    <text x="876" y="226" fill="#2A6F4E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.6">TIP</text>
+    <text x="876" y="248" fill="#1C1B18" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13">500 KB rendered in 36 ms</text>
+
+    <!-- Syntax-Highlighted Go Code Block -->
+    <rect x="862" y="282" width="254" height="106" rx="7" fill="#F3EFE6" stroke="#DDD7CB" stroke-width="1"/>
+    <rect x="862" y="282" width="254" height="24" fill="#F1EDE4"/>
+    <line x1="862" y1="306" x2="1116" y2="306" stroke="#DDD7CB" stroke-width="1"/>
+    <text x="1104" y="298" text-anchor="end" fill="#59564E" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="700">GO</text>
+    <g font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">
+      <text x="876" y="328" fill="#8C3B2B" font-weight="600">func <tspan fill="#2B5B84">Render</tspan><tspan fill="#1C1B18">(s </tspan><tspan fill="#2B5B84">string</tspan><tspan fill="#1C1B18">) {</tspan></text>
+      <text x="876" y="350" fill="#1C1B18">  return md.Parse(s)</text>
+      <text x="876" y="372" fill="#1C1B18">}</text>
+    </g>
+
+    <!-- Checked Task Item -->
+    <rect x="862" y="408" width="15" height="15" rx="3.5" fill="#8C3B2B"/>
+    <path d="M865.5 415.5 L868.5 418.5 L873.5 412.5" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="886" y="420" fill="#1C1B18" font-family="'Iowan Old Style', Charter, Georgia, serif" font-size="14">Zero telemetry</text>
+
+    <!-- Window Status Bar -->
+    <rect x="556" y="532" width="584" height="32" fill="#FAF8F4"/>
+    <line x1="556" y1="532" x2="1140" y2="532" stroke="#EAE5DA" stroke-width="1"/>
+    <text x="574" y="552" fill="#59564E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11">README.md · 36.8 ms render</text>
+    <circle cx="1012" cy="548" r="3.5" fill="#2A6F4E"/>
+    <text x="1022" y="552" fill="#59564E" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="11">Offline · Alabaster</text>
+  </g>
+</svg>

@@ -1,0 +1,101 @@
+# Downright Architecture
+
+Downright is a strictly offline, cross-platform desktop Markdown viewer and editor built on **Go 1.27**, **Wails v3.1.0**, **Svelte 5**, and **CodeMirror 6**.
+
+## 1. System Topology
+
+```text
++-------------------------------------------------------------------+
+|  Entrypoints (cmd/downright, Wails Desktop Shell, OS File Open)   |
++---------------------------------+---------------------------------+
+                                  |
+                                  v
++-------------------------------------------------------------------+
+|               Single Operation Layer (internal/ops)               |
+|  - Open / Validate / Read / Atomic Save / Export / Theme / Update |
++----+----------------------------+----------------------------+----+
+     |                            |                            |
+     v                            v                            v
++----+-------------+    +---------+--------+    +--------------+----+
+| Markdown Engine  |    | Config & Themes  |    | Ed25519 Updater   |
+| goldmark +       |    | UserConfigDir/   |    | Explicit user     |
+| chroma/v2 +      |    | downright        |    | GitHub Releases   |
+| bluemonday       |    | (schema v1)      |    | check only        |
++----+-------------+    +------------------+    +-------------------+
+     |
+     v (Wails IPC / Embedded Dist)
++-------------------------------------------------------------------+
+|        WebView UI (Svelte 5 + CodeMirror 6 + KaTeX + Mermaid)     |
+|  - Strict CSP (script-src 'self'; connect-src 'none')             |
+|  - Chunked DOM viewer + synchronized editor + design tokens       |
++-------------------------------------------------------------------+
+```
+
+### Dependency Direction
+
+1. **Frontend (`frontend/`)** renders the UI and CodeMirror 6 editor and calls Wails-bound operations. It never reads or writes the filesystem directly and never makes outbound network requests.
+2. **CLI & Desktop Entrypoints (`cmd/`)** parse flags, handle OS file-open events (macOS AppleEvents, Windows/Linux command-line args, single-instance handoff), and delegate all actions to `internal/ops`.
+3. **Operation Layer (`internal/ops`)** is the single source of truth for validation, path safety, atomic writes, rendering, exports, preferences, themes, and update checks.
+4. **Domain Packages (`internal/...`)** implement pure rendering (`goldmark` + `chroma/v2` + `bluemonday`), file watching (`fsnotify`), OS file associations, and Ed25519 signature verification without importing UI or CLI packages.
+
+## 2. Single Operation Layer (`internal/ops`)
+
+Per Invariant #2 and #20, every state-changing or filesystem operation flows through `internal/ops`:
+
+- **Canonical Store:** The user's `.md` file on local disk is the only canonical document store. Exports (`.html` / print-to-PDF), rendered AST outlines, search indexes, and window session state are generated projections.
+- **Atomic Writes:** Document saves write to a temporary sibling file in the same directory, flush (`Sync`), and atomically rename over the target path. Before overwriting, `internal/ops` checks the last-observed modification time / content hash to detect external edits and surface a conflict prompt rather than silently clobbering disk state.
+- **Path & Access Checks:** Operations validate canonicalized paths, reject non-regular files or unexpected symlinks where appropriate, and restrict local asset resolution (`asset:` handler) to paths relative to the active document's directory.
+
+## 3. Markdown Pipeline: `goldmark` AST + Chunked DOM
+
+To meet the `< 50 ms` 500 KB render budget and `< 250 ms` cold start:
+
+1. **Go Parsing & Highlighting:** `goldmark` parses CommonMark + GFM extensions (tables, task lists, strikethrough, autolinks, footnotes, GitHub-style alerts/callouts) into an AST. Code blocks are highlighted offline in Go using `chroma/v2` with CSS classes mapped to `--tok-*` theme tokens.
+2. **Sanitization:** Every HTML fragment produced by `goldmark` (including raw inline/block HTML in `.md` files) passes through `bluemonday` (`UGCPolicy` tightened for Downright's safe attribute allow-list) before entering the WebView.
+3. **Chunked DOM Rendering:** Large documents are partitioned into logical 30-block `<section class="dr-chunk">` containers with eager layout (`contain: style` and `overflow-anchor: none`) rather than `content-visibility: auto` so `scrollHeight` stays invariant while dragging the native scrollbar. Incremental edits patch only changed blocks/chunks without blocking input frames.
+4. **Offline Math & Diagrams:** `katex` and `mermaid` are bundled locally inside `frontend/dist` (zero CDN fetches). Mermaid runs with `securityLevel: 'strict'`; KaTeX disables remote font/image fetches and unsafe HTML macros.
+
+## 4. CSP & Trust Boundary
+
+Every `.md` file, frontmatter block, embedded HTML snippet, SVG, Mermaid diagram, and external CLI file argument is treated as **untrusted data**:
+
+- **Zero Untrusted Network Bytes:** WebView enforces a strict Content Security Policy:
+  - `default-src 'none'`
+  - `script-src 'self'`
+  - `style-src 'self' 'unsafe-inline'` (scoped to design tokens and KaTeX/Mermaid layout)
+  - `img-src 'self' data: asset:`
+  - `font-src 'self' data:`
+  - `connect-src 'none'`
+  - `object-src 'none'`, `frame-src 'none'`, `base-uri 'none'`
+- **Local Asset Sandbox:** Relative Markdown images (`./images/diagram.png`) are served by a dedicated Wails asset middleware that enforces directory containment within the opened document's root folder and rejects path traversal (`..`).
+- **External Links:** Clicking `http://` or `https://` links opens in the OS default browser via an explicit user-click handler with scheme validation (`http`/`https`/`mailto` only; `javascript:` and `file:` script triggers blocked).
+
+## 5. Theming (`v1` Schema)
+
+Downright ships four built-in WCAG 2.2 AA themes defined in CSS custom properties (`--dr-*`, `--tok-*`, `--font-*`):
+
+- `alabaster` (Editorial Ink & Paper — default light)
+- `charcoal` (Dark studio)
+- `sepia` (Warm archival)
+- `high-contrast` (Maximum legibility)
+
+User-defined themes follow a versioned `v1` JSON schema (`schema_version: 1`) stored in `os.UserConfigDir()/downright/themes/*.json`. Unknown fields are ignored safely, required token keys fall back to the chosen base theme (`alabaster` or `charcoal`), and all UI components consume tokens exclusively rather than hardcoded hex colors.
+
+## 6. OS `.md` File-Association Architecture
+
+- **macOS:** `Info.plist` declares `CFBundleDocumentTypes` (`public.plain-text`, `net.daringfireball.markdown`, `.md`, `.markdown`, `.mdown`, `.mkd`) and handles `application:openFile:` / Wails `OnFileOpen` events for Finder double-clicks and drag-to-dock.
+- **Windows:** NSIS installer registers `HKCU\Software\Classes\.md` (and `.markdown`) with a `Downright.Markdown` ProgID and `OpenWithProgids` entry, passing `%1` on launch and forwarding to an existing instance via single-instance IPC when active.
+- **Linux:** `.desktop` entry declares `MimeType=text/markdown;text/x-markdown;` and `%U` argument handling for `.deb`, `.rpm`, and `.AppImage` packages.
+
+## 7. Ed25519 Auto-Updater
+
+- Disabled in background by default (zero automatic outbound traffic on startup).
+- Only runs when the user explicitly clicks **Check for Updates** (or invokes `downright update check`).
+- Fetches release metadata and `SHA256SUMS` + `SHA256SUMS.sig` from the allow-listed GitHub Releases endpoint (`github.com/crueber/downright`).
+- Verifies the detached Ed25519 signature against the compile-time embedded `DOWNRIGHT_UPDATE_PUBKEY_HEX` before verifying artifact SHA-256 digests and presenting an install/open prompt.
+
+## 8. CLI Surface & Intentionally N/A Agent Surfaces
+
+The `downright` binary exposes a scriptable CLI directly over `internal/ops` (`downright <file.md>`, `downright render`, `downright check`, `downright export`, `downright version`) with `--json` output, diagnostics on `stderr`, and standard exit codes (`0` success, `1` operational error, `2` usage error).
+
+**OIDC and MCP are intentionally N/A:** Downright is a strictly offline single-user local desktop application with no accounts, remote server, or multi-tenant state. See [docs/DECISIONS/0002-agent-surfaces.md](DECISIONS/0002-agent-surfaces.md) for the recorded rationale.

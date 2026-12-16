@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en" data-theme="alabaster">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Downright — Snappy Offline Markdown Viewer &amp; Editor</title>
+  <meta name="description" content="Pure-Go + Wails v3 desktop Markdown viewer, editor, and split workspace. Opens 500 KB files in milliseconds with zero telemetry or outbound traffic.">
+  <link rel="canonical" href="https://crueber.github.io/downright/">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="manifest" href="site.webmanifest">
+  <meta name="theme-color" content="#FAF8F4">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Downright">
+  <meta property="og:url" content="https://crueber.github.io/downright/">
+  <meta property="og:title" content="Downright — Snappy Offline Markdown Viewer &amp; Editor">
+  <meta property="og:description" content="Pure-Go + Wails v3 desktop Markdown viewer, editor, and split workspace. Opens 500 KB files in milliseconds with zero telemetry or outbound traffic.">
+  <meta property="og:image" content="https://crueber.github.io/downright/img/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Downright Editorial Ink &amp; Paper desktop Markdown split view showcase">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Downright — Snappy Offline Markdown Viewer &amp; Editor">
+  <meta name="twitter:description" content="Pure-Go + Wails v3 desktop Markdown viewer, editor, and split workspace. Opens 500 KB files in milliseconds with zero telemetry or outbound traffic.">
+  <meta name="twitter:image" content="https://crueber.github.io/downright/img/og.png">
+  <meta name="twitter:image:alt" content="Downright Editorial Ink &amp; Paper desktop Markdown split view showcase">
+
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-nav">
+    <div class="container nav-inner">
+      <a class="nav-brand" href="#main">
+        <img src="favicon.svg" width="32" height="32" alt="Downright Split Folio icon">
+        <span>Downright</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#speed">Speed</a>
+        <a href="#features">Features</a>
+        <a href="#themes">Themes</a>
+        <a href="#download">Download</a>
+        <a href="#cli">CLI</a>
+        <a href="https://github.com/crueber/downright" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+      <a class="nav-cta" href="https://github.com/crueber/downright/releases/latest" target="_blank" rel="noopener">Download</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="container">
+        <div class="hero-eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          <span>Go 1.27 + Wails v3 · Strictly Offline · Zero Telemetry</span>
+        </div>
+
+        <h1>Markdown that opens <span class="hero-accent">in a blink.</span></h1>
+
+        <p class="hero-sub">
+          A crisp native desktop viewer, editor, and split-view workspace built in pure Go and Svelte 5. Open multi-hundred-kilobyte files immediately, drag scrollbars with zero lag, and keep your files cleanly on disk.
+        </p>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/crueber/downright/releases/latest" target="_blank" rel="noopener">Download Latest Release</a>
+          <a class="btn" href="https://github.com/crueber/downright" target="_blank" rel="noopener">View Source on GitHub</a>
+        </div>
+
+        <div class="shot-tabs" role="tablist" aria-label="Downright workspace views">
+          <button
+            type="button"
+            class="shot-tab"
+            role="tab"
+            aria-selected="true"
+            tabindex="0"
+            data-shot-src="img/shot-split-light.png"
+            data-shot-alt="Downright Split mode in Editorial Alabaster showing CodeMirror 6 source on the left and rendered prose on the right"
+            data-shot-caption="Split Mode (Alabaster) — CodeMirror 6 live source synced cleanly with rendered editorial prose."
+          >
+            Split View (Alabaster)
+          </button>
+          <button
+            type="button"
+            class="shot-tab"
+            role="tab"
+            aria-selected="false"
+            tabindex="-1"
+            data-shot-src="img/shot-read-light.png"
+            data-shot-alt="Downright Read mode with the collapsible Table of Contents outline open beside formatted typography"
+            data-shot-caption="Editorial Read Mode — Distraction-free reading column with collapsible Table of Contents outline."
+          >
+            Read + Outline
+          </button>
+          <button
+            type="button"
+            class="shot-tab"
+            role="tab"
+            aria-selected="false"
+            tabindex="-1"
+            data-shot-src="img/shot-split-dark.png"
+            data-shot-alt="Downright Split mode in Charcoal dark theme showing balanced contrast across code and preview panes"
+            data-shot-caption="Charcoal Dark Split — WCAG 2.2 AA tuned dark ink and terracotta contrast for late-night writing."
+          >
+            Charcoal Dark Split
+          </button>
+        </div>
+
+        <figure class="hero-frame">
+          <img
+            id="hero-shot-img"
+            src="img/shot-split-light.png"
+            width="1280"
+            height="720"
+            fetchpriority="high"
+            alt="Downright Split mode in Editorial Alabaster showing CodeMirror 6 source on the left and rendered prose on the right"
+          >
+        </figure>
+        <p id="hero-shot-caption" class="hero-caption">
+          Split Mode (Alabaster) — CodeMirror 6 live source synced cleanly with rendered editorial prose.
+        </p>
+      </div>
+    </section>
+
+    <section class="band band-alt" id="speed">
+      <div class="container">
+        <div class="band-head">
+          <div class="band-kicker">Speed &amp; Budgets</div>
+          <h2>Engineered for big specs, zero jitter.</h2>
+          <p>Electron wrappers stall on startup and re-parse whole documents on every keystroke. Downright streams Go-parsed AST patches over thin IPC and keeps DOM layout geometry invariant.</p>
+        </div>
+
+        <div class="metrics-grid">
+          <article class="metric-card">
+            <div class="metric-val">~36 ms</div>
+            <div class="metric-label">500 KB Render Gate</div>
+            <div class="metric-note">Full goldmark + chroma + bluemonday pass verified via <code>make bench</code> (&lt; 50 ms budget).</div>
+          </article>
+          <article class="metric-card">
+            <div class="metric-val">0 px</div>
+            <div class="metric-label">ScrollHeight Drift</div>
+            <div class="metric-note">Eager chunk geometry with <code>overflow-anchor: none</code> keeps scrollbar drags locked 1:1.</div>
+          </article>
+          <article class="metric-card">
+            <div class="metric-val">0 B</div>
+            <div class="metric-label">Untrusted Net Traffic</div>
+            <div class="metric-note">Strict CSP, remote image blocking by default, and zero telemetry or accounts.</div>
+          </article>
+          <article class="metric-card">
+            <div class="metric-val">4 AA</div>
+            <div class="metric-label">Built-In Themes</div>
+            <div class="metric-note">Alabaster, Charcoal, Sepia, and High Contrast plus live-reloaded user JSON v1 themes.</div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="features">
+      <div class="container">
+        <div class="band-head">
+          <div class="band-kicker">Focused Craft</div>
+          <h2>Everything needed to read and ship clean Markdown.</h2>
+          <p>No cloud workspace lock-in, no sidebar clutter by default, and no silent background rewrites of your files.</p>
+        </div>
+
+        <div class="cards-grid">
+          <article class="feature-card">
+            <h3>Read, Split &amp; Write Modes</h3>
+            <p>Switch cleanly between distraction-free reading, CodeMirror 6 editing, and cursor-synced live Split view with independent Static or Fluid column widths.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Incremental Block Patching</h3>
+            <p>Single-flight coalesced updates hash AST blocks with FNV-1a and stream only modified block HTML over IPC so even 400 KB documents update instantaneously.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Offline KaTeX &amp; Mermaid</h3>
+            <p>Bundled KaTeX math fonts and strict-sandbox Mermaid SVG diagrams hydrate lazily on demand without touching external CDNs.</p>
+          </article>
+          <article class="feature-card">
+            <h3>One-Click <code>.md</code> Takeover</h3>
+            <p>Inspect and register OS default handler ownership for <code>.md</code>, <code>.markdown</code>, <code>.mdown</code>, and <code>.mkd</code> across macOS, Linux, and Windows inside Settings.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Safe-by-Default Security</h3>
+            <p>Untrusted HTML is escaped by default (or constrained to a strict sanitized subset), local image assets are directory-confined, and updates verify Ed25519 + SHA-256 signatures.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Atomic Saves &amp; Conflict Guard</h3>
+            <p>Saves write to a sibling temp file, flush with <code>fsync</code>, preserve file modes and LF/CRLF endings, and warn via <code>fsnotify</code> when external edits land on disk.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-alt" id="themes">
+      <div class="container">
+        <div class="band-head">
+          <div class="band-kicker">Editorial Palette</div>
+          <h2>Try all four WCAG 2.2 AA themes right here.</h2>
+          <p>Downright shares a single semantic token contract across UI chrome, rendered prose, syntax tokens, callouts, and CodeMirror.</p>
+        </div>
+
+        <div class="theme-strip" role="group" aria-label="Interactive page theme preview">
+          <button type="button" class="theme-pill" data-theme-choice="alabaster" aria-pressed="true">
+            <span class="theme-dot" style="background:#FAF8F4;" aria-hidden="true"></span>
+            <span>Alabaster</span>
+            <span class="theme-aa">AA</span>
+          </button>
+          <button type="button" class="theme-pill" data-theme-choice="charcoal" aria-pressed="false">
+            <span class="theme-dot" style="background:#18181B;" aria-hidden="true"></span>
+            <span>Charcoal</span>
+            <span class="theme-aa">AA</span>
+          </button>
+          <button type="button" class="theme-pill" data-theme-choice="sepia" aria-pressed="false">
+            <span class="theme-dot" style="background:#F4ECD8;" aria-hidden="true"></span>
+            <span>Sepia</span>
+            <span class="theme-aa">AA</span>
+          </button>
+          <button type="button" class="theme-pill" data-theme-choice="high-contrast" aria-pressed="false">
+            <span class="theme-dot" style="background:#FFFFFF;" aria-hidden="true"></span>
+            <span>High Contrast</span>
+            <span class="theme-aa">AAA</span>
+          </button>
+        </div>
+
+        <div class="theme-sample">
+          <h3>Typography tuned for long-form engineering specs</h3>
+          <p>Toggle between editorial serif and crisp UI sans, scale prose smoothly from 85% to 130%, or drop custom JSON theme packs into your config folder for automatic hot-reload.</p>
+          <div class="theme-sample-callout">
+            <strong>TIP:</strong> Switching themes re-styles prose, syntax highlighting, and Mermaid diagrams without re-parsing Markdown.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="download">
+      <div class="container">
+        <div class="band-head">
+          <div class="band-kicker">Install</div>
+          <h2>Cross-platform native packages.</h2>
+          <p>Every platform target is compiled from reproducible Go toolchains and checksummed in <code>SHA256SUMS</code>.</p>
+        </div>
+
+        <div class="cards-grid">
+          <article class="feature-card">
+            <h3>macOS</h3>
+            <p>Universal / Apple Silicon &amp; Intel <code>.dmg</code> and <code>.zip</code> builds using native WKWebView and pure-Go Launch Services integration.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Linux</h3>
+            <p><code>.deb</code>, <code>.rpm</code>, AppImage, and <code>.tar.gz</code> bundles targeting GTK 3 + WebKit2GTK 4.1 with <code>xdg-mime</code> desktop association support.</p>
+          </article>
+          <article class="feature-card">
+            <h3>Windows</h3>
+            <p>NSIS <code>setup.exe</code> installer and portable archive running on WebView2 with clean <code>HKCU</code> ProgID registration.</p>
+          </article>
+        </div>
+
+        <div class="download-note">
+          <strong>Self-signed builds &amp; Ed25519 updates:</strong> Public installers use self-signed OS packaging on first install and verify subsequent in-app upgrades via offline Ed25519 + SHA-256 checks against GitHub Releases.
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-alt" id="cli">
+      <div class="container">
+        <div class="band-head">
+          <div class="band-kicker">Unified CLI</div>
+          <h2>Desktop UI and terminal share one Go core.</h2>
+          <p>Every persistent document, render, association, and update command runs through <code>internal/ops</code>.</p>
+        </div>
+
+        <div class="cli-wrap">
+          <pre class="cli-block"><code># Open files or pipe stdin directly into the desktop window
+downright README.md docs/ARCHITECTURE.md
+cat notes.md | downright -
+
+# Export standalone offline HTML or inspect AST/security stats
+downright render SPEC.md --out spec.html --theme charcoal
+downright check SPEC.md --json
+
+# Check/take over .md associations &amp; verify signed updates
+downright assoc status
+downright assoc register
+downright update --check</code></pre>
+
+          <article class="feature-card">
+            <h3>Build from source</h3>
+            <p>Requires Go 1.27+, Node.js 22+, and <code>make</code>:</p>
+            <pre class="cli-block"><code>git clone https://github.com/crueber/downright.git
+cd downright
+make check
+./bin/downright README.md</code></pre>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>MIT License · Copyright 2026 Christopher Rueber</span>
+      <div class="footer-links">
+        <a href="https://github.com/crueber/downright" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/crueber/downright/releases/latest" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/crueber/downright/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">Architecture</a>
+        <a href="https://github.com/crueber/downright/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
+        <a href="https://github.com/crueber/downright/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="site.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+# Build outputs and release artifacts
+/dist/
+/bin/
+/reports/
+coverage.out
+*.test
+*.dmg
+*.exe
+*.AppImage
+*.deb
+*.rpm
+
+# Frontend dependencies & compiled bundle outputs
+# Keep frontend/dist/.gitkeep tracked (copied from frontend/public/.gitkeep by Vite)
+# so //go:embed all:dist compiles on a fresh checkout before `make build`.
+frontend/node_modules/
+frontend/dist/*
+!frontend/dist/.gitkeep
+
+# Local environment & OS metadata
+.env
+.DS_Store

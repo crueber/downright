@@ -1,0 +1,176 @@
+export type ViewMode = 'viewer' | 'split' | 'editor';
+export type WidthMode = 'static' | 'fluid';
+export type ProseFont = 'serif' | 'sans';
+export type RawHtmlMode = 'escaped' | 'sanitized';
+export type BuiltinThemeId = 'alabaster' | 'charcoal' | 'sepia' | 'high-contrast';
+
+export interface MarkdownSettings {
+  frontmatter: boolean;
+  callouts: boolean;
+  math: boolean;
+  mermaid: boolean;
+  rawHtml: RawHtmlMode;
+  remoteImages: boolean;
+  proseFont: ProseFont;
+  viewerWidth: WidthMode;
+  viewerMaxWidth: number;
+  editorWidth: WidthMode;
+  editorMaxWidth: number;
+  scrollSync: boolean;
+  lineNumbers: boolean;
+  lineWrap: boolean;
+  fontScale: number;
+  autoCheckUpdates: boolean;
+  theme: string;
+}
+
+export interface TocItem {
+  id: string;
+  level: number;
+  text: string;
+  lineStart: number;
+}
+
+export interface DocStats {
+  lines: number;
+  words: number;
+  bytes: number;
+  blocks: number;
+  readMinutes: number;
+  remoteImagesBlocked: number;
+  hasMath: boolean;
+  hasMermaid: boolean;
+}
+
+export interface BlockItem {
+  id: string;
+  hash: string;
+  startLine: number;
+  endLine: number;
+  html: string;
+}
+
+export interface ChunkItem {
+  index: number;
+  startLine: number;
+  endLine: number;
+  html: string;
+  blocks?: BlockItem[];
+}
+
+export interface BlockPatch {
+  op: 'replace' | 'insert' | 'remove' | 'delete';
+  index: number;
+  block?: BlockItem;
+  id?: string;
+  hash?: string;
+  startLine?: number;
+  endLine?: number;
+  html?: string;
+}
+
+export interface RenderResult {
+  html: string;
+  chunks: Array<ChunkItem | string>;
+  blocks?: BlockItem[];
+  patches?: BlockPatch[];
+  incremental?: boolean;
+  fullReplace?: boolean;
+  lineShiftAfter?: number;
+  lineShiftDelta?: number;
+  toc: TocItem[];
+  stats: DocStats;
+  parseMs: number;
+  version?: number;
+}
+
+export interface TabDocument {
+  id: string;
+  title: string;
+  path: string;
+  dirty: boolean;
+  content: string;
+  externalModified?: boolean;
+  lastRender?: RenderResult;
+}
+
+export interface SearchMatch {
+  index: number;
+  line: number;
+  col?: number;
+}
+
+export interface SearchResult {
+  count: number;
+  matches: SearchMatch[];
+}
+
+export interface ThemeInfo {
+  id: string;
+  name: string;
+  shortName: string;
+  badge: string;
+  isDark: boolean;
+  bg: string;
+  accent: string;
+  builtin: boolean;
+  tokens?: Record<string, string>;
+  customCss?: string;
+}
+
+export interface FileAssocStatus {
+  registered: boolean;
+  supported: boolean;
+  platform: string;
+  extensions: string[];
+  message: string;
+}
+
+export interface UpdateStatus {
+  available: boolean;
+  currentVersion: string;
+  latestVersion?: string;
+  releaseNotes?: string;
+  managedInstall?: boolean;
+  managedBy?: string;
+  verified?: boolean;
+  message?: string;
+  checkedAt?: string;
+  error?: string;
+  installing?: boolean;
+  simulated?: boolean;
+}
+
+export interface SaveResult {
+  id: string;
+  path: string;
+  title: string;
+  dirty: boolean;
+  savedAt: string;
+}
+
+export interface BootstrapState {
+  tabs: TabDocument[];
+  activeTabId?: string;
+  config: MarkdownSettings;
+  themes: ThemeInfo[];
+  fileAssoc: FileAssocStatus;
+  appVersion: string;
+  isWails: boolean;
+}
+
+export type MenuActionType =
+  | 'new'
+  | 'open'
+  | 'save'
+  | 'save-as'
+  | 'close-tab'
+  | 'find'
+  | 'toggle-toc'
+  | 'toggle-width'
+  | 'mode-viewer'
+  | 'mode-split'
+  | 'mode-editor'
+  | 'export-html'
+  | 'print'
+  | 'settings';

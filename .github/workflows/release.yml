@@ -1,0 +1,50 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DOWNRIGHT_VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install cross-packaging tools (nsis, genisoimage, nfpm, rcodesign)
+        run: |
+          SUDO=""
+          if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config nsis genisoimage zip curl tar
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          curl -fsSL https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz \
+            | $SUDO tar -xz --strip-components=1 -C /usr/local/bin apple-codesign-0.29.0-x86_64-unknown-linux-musl/rcodesign
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+      - name: Build release artifacts
+        env:
+          DOWNRIGHT_UPDATE_PUBKEY_HEX: ${{ secrets.DOWNRIGHT_UPDATE_PUBKEY_HEX }}
+          DOWNRIGHT_UPDATE_PRIVKEY_HEX: ${{ secrets.DOWNRIGHT_UPDATE_PRIVKEY_HEX }}
+        run: make release
+      - run: make publish
+      - run: gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes
+      - run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+      - run: gh release edit "$GITHUB_REF_NAME" --draft=false

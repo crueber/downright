@@ -1,0 +1,160 @@
+package ui
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/crueber/downright/internal/config"
+	"github.com/crueber/downright/internal/doc"
+	"github.com/crueber/downright/internal/ops"
+)
+
+func TestSecurityMiddleware_CSPAndAssetConfinement(t *testing.T) {
+	tmp := t.TempDir()
+	docDir := filepath.Join(tmp, "notes")
+	if err := os.MkdirAll(filepath.Join(docDir, "img"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mdPath := filepath.Join(docDir, "hello.md")
+	if err := os.WriteFile(mdPath, []byte("# Hello\n![pic](img/pic.png)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pngData := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
+	if err := os.WriteFile(filepath.Join(docDir, "img", "pic.png"), pngData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	secretPath := filepath.Join(tmp, "secret.txt")
+	if err := os.WriteFile(secretPath, []byte("top-secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := doc.NewManager(filepath.Join(tmp, "rec"), nil)
+	defer mgr.CloseAll()
+	opened, err := mgr.OpenFile(mdPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	remoteAllowed := false
+	handler := SecurityMiddleware(mgr, func() bool { return remoteAllowed })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+
+	// 1. Default CSP blocks remote images
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	csp := rec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "img-src 'self' data:;") {
+		t.Fatalf("expected strict default img-src, got %q", csp)
+	}
+	if strings.Contains(csp, "https:") {
+		t.Fatalf("unexpected https: in default CSP %q", csp)
+	}
+
+	// 2. When remoteImages=true, only img-src expands
+	remoteAllowed = true
+	rec2 := httptest.NewRecorder()
+	handler.ServeHTTP(rec2, req)
+	csp2 := rec2.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp2, "img-src 'self' data: https: http:;") {
+		t.Fatalf("expected expanded img-src when enabled, got %q", csp2)
+	}
+
+	// 3. Valid document-relative asset succeeds
+	assetURL := "/__downright_asset__?doc=" + url.QueryEscape(opened.ID) + "&path=" + url.QueryEscape("img/pic.png")
+	rec3 := httptest.NewRecorder()
+	handler.ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, assetURL, nil))
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("expected 200 for local asset, got %d (%s)", rec3.Code, rec3.Body.String())
+	}
+
+	// 4. Path traversal outside BaseDir returns 403 Forbidden
+	escapeURL := "/__downright_asset__?doc=" + url.QueryEscape(opened.ID) + "&path=" + url.QueryEscape("../secret.txt")
+	rec4 := httptest.NewRecorder()
+	handler.ServeHTTP(rec4, httptest.NewRequest(http.MethodGet, escapeURL, nil))
+	if rec4.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for traversal path, got %d", rec4.Code)
+	}
+}
+
+func TestPreviewCSS_InvariantScrollGeometry(t *testing.T) {
+	cssPath := filepath.Join("..", "..", "frontend", "src", "styles", "editorial.css")
+	raw, err := os.ReadFile(cssPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", cssPath, err)
+	}
+	css := string(raw)
+
+	if strings.Contains(css, "content-visibility: auto") {
+		t.Fatalf("editorial.css must not use content-visibility: auto (causes scrollHeight desync during scrollbar drag)")
+	}
+	if strings.Contains(css, "contain-intrinsic-size") {
+		t.Fatalf("editorial.css must not use contain-intrinsic-size (causes scrollHeight mutation during scrollbar drag)")
+	}
+	if !strings.Contains(css, "overflow-anchor: none") {
+		t.Fatalf("editorial.css must set overflow-anchor: none on .preview-pane")
+	}
+}
+
+func TestAppService_RenderDocument_IncrementalSlimPayload(t *testing.T) {
+	tmp := t.TempDir()
+	svc, err := ops.NewService(ops.ServiceOptions{
+		ConfigPath:  filepath.Join(tmp, "config.toml"),
+		ThemesDir:   filepath.Join(tmp, "themes"),
+		RecoveryDir: filepath.Join(tmp, "recovery"),
+		SkipRestart: true,
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	appSvc := NewAppService(svc)
+	initial := "# Title\n\nFirst paragraph.\n\nSecond paragraph.\n"
+	view, err := svc.OpenStdin("live.md", initial)
+	if err != nil {
+		t.Fatalf("OpenStdin: %v", err)
+	}
+
+	cfg := config.Default()
+	edited := "# Title\n\nFirst paragraph edited.\n\nSecond paragraph.\n"
+	res1, err := appSvc.RenderDocument(view.Document.ID, edited, cfg, false)
+	if err != nil {
+		t.Fatalf("RenderDocument(edited): %v", err)
+	}
+	if !res1.Incremental || res1.FullReplace {
+		t.Fatalf("expected slim incremental payload, got incremental=%v fullReplace=%v", res1.Incremental, res1.FullReplace)
+	}
+	if len(res1.Patches) != 1 {
+		t.Fatalf("expected 1 block patch, got %d", len(res1.Patches))
+	}
+	if res1.HTML != "" || len(res1.Chunks) != 0 || len(res1.Blocks) != 0 {
+		t.Fatalf("expected HTML/Chunks/Blocks omitted in incremental payload, got len(html)=%d chunks=%d blocks=%d",
+			len(res1.HTML), len(res1.Chunks), len(res1.Blocks))
+	}
+
+	blankInserted := "# Title\n\nFirst paragraph edited.\n\n\nSecond paragraph.\n"
+	res2, err := appSvc.RenderDocument(view.Document.ID, blankInserted, cfg, false)
+	if err != nil {
+		t.Fatalf("RenderDocument(blank): %v", err)
+	}
+	if !res2.Incremental || res2.Patches == nil || len(res2.Patches) != 0 || res2.LineShiftDelta != 1 {
+		t.Fatalf("expected incremental empty patches with LineShiftDelta=1, got %+v", res2)
+	}
+	rawJSON, err := json.Marshal(res2)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	s := string(rawJSON)
+	if !strings.Contains(s, `"incremental":true`) || !strings.Contains(s, `"patches":[]`) {
+		t.Fatalf("unexpected incremental JSON: %s", s)
+	}
+}

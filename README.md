@@ -1,0 +1,142 @@
+[![Downright — Snappy offline Markdown viewer and editor](assets/social/card.png)](https://crueber.github.io/downright/)
+
+<div align="center">
+  <h1>Downright</h1>
+  <p><strong>Snappy, strictly offline Markdown viewer, editor, and split-view desktop app &amp; CLI.</strong></p>
+  <p>Built with pure Go 1.27, Wails v3, Svelte 5, and CodeMirror 6 — engineered to open 500 KB files in milliseconds with zero telemetry or cloud accounts.</p>
+  <p>
+    <a href="https://github.com/crueber/downright/actions/workflows/ci.yml"><img src="https://github.com/crueber/downright/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+    <a href="https://github.com/crueber/downright/releases"><img src="https://img.shields.io/github/v/release/crueber/downright?include_prereleases" alt="Latest release"></a>
+    <a href="https://crueber.github.io/downright/"><img src="https://img.shields.io/badge/Website-crueber.github.io%2Fdownright-8C3B2B.svg" alt="Website"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-8C3B2B.svg" alt="MIT License"></a>
+    <img src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux-1C1B18.svg" alt="Platforms: macOS, Windows, Linux">
+  </p>
+  <p>
+    <a href="https://crueber.github.io/downright/">Website</a> ·
+    <a href="https://github.com/crueber/downright/releases/latest">Download</a> ·
+    <a href="#why-downright">Why Downright</a> ·
+    <a href="#screenshots">Screenshots</a> ·
+    <a href="#install">Install</a> ·
+    <a href="#cli">CLI</a> ·
+    <a href="#for-developers">For Developers</a> ·
+    <a href="LICENSE">MIT License</a>
+  </p>
+</div>
+
+---
+
+## Why Downright?
+
+Most Markdown apps launch a heavyweight browser runtime that stalls opening a 400 KB specification, jitter mid-scroll when lazy chunks resize, or phone home with telemetry you never opted into. Downright treats speed and local ownership as non-negotiable invariants:
+
+| What matters | Measured baseline / posture |
+| --- | --- |
+| **500 KB Markdown render** | **~36 ms** full `goldmark` + `chroma/v2` + `bluemonday` pass (`< 50 ms` hard gate) |
+| **Preview scroll geometry** | **0 px** `scrollHeight` drift across full documents; scrollbar drags track 1:1 |
+| **Untrusted outbound traffic** | **0 bytes** — zero analytics, zero CDNs, remote images blocked by default |
+| **Live Split editing** | Coalesced 16 ms / 48 ms edits + slim incremental IPC (`<= 64` changed blocks) |
+| **Desktop & CLI parity** | Every document, export, `.md` takeover, and update flows through `internal/ops` |
+
+### Core Capabilities
+
+- **Read, Split, and Write modes:** Switch with `Cmd/Ctrl+1/2/3`, toggle the collapsible TOC outline (`Cmd/Ctrl+\`), and configure independent **Static / Fluid** widths for Viewer and Editor (`Alt+W`).
+- **Four WCAG 2.2 AA themes + custom JSON:** Ships with `Alabaster`, `Charcoal`, `Sepia`, and `High Contrast`, plus live-reloaded custom themes under `<UserConfigDir>/downright/themes/`.
+- **Offline Markdown extensions (toggleable in Settings):** YAML frontmatter cards, GitHub callouts, bundled offline KaTeX math, strict-sandbox Mermaid SVG diagrams, escaped vs. strictly sanitized raw HTML, and print/HTML export.
+- **One-click OS `.md` takeover:** Inspect and register default handler associations for `.md`, `.markdown`, `.mdown`, and `.mkd` on macOS, Linux, and Windows inside Settings.
+- **Safe-by-default atomic saves:** Writes to a sibling temp file, flushes with `fsync`, preserves original permissions and LF/CRLF line endings, and alerts on external disk edits via `fsnotify`.
+
+---
+
+## Screenshots
+
+<p align="center">
+  <img src="site/img/shot-split-light.png" width="900" alt="Downright Split mode in Editorial Alabaster showing CodeMirror 6 source synced with rendered prose">
+</p>
+
+<p align="center">
+  <img src="site/img/shot-split-dark.png" width="900" alt="Downright Split mode in Charcoal dark theme">
+</p>
+
+---
+
+## Install
+
+Pre-built binaries and installers are published on [GitHub Releases](https://github.com/crueber/downright/releases/latest) alongside `SHA256SUMS` and Ed25519 `.sig` files:
+
+- **macOS (`arm64` / `amd64`):** `.dmg` disk image or `.zip` archive (self-signed ad-hoc bundle; see [docs/OPERATIONS.md](docs/OPERATIONS.md) for Gatekeeper first-launch clearance).
+- **Linux (`amd64` / `arm64`):** `.deb`, `.rpm`, `.AppImage`, or `.tar.gz` (`gtk3` + `webkit2gtk-4.1`).
+- **Windows (`amd64` / `arm64`):** NSIS `setup.exe` installer or portable `.zip`.
+
+Open any file or set Downright as your default `.md` handler from **Settings** (`Cmd/Ctrl+,`) or directly from the terminal:
+
+```bash
+downright README.md
+downright assoc register
+```
+
+---
+
+## CLI
+
+The `downright` binary drives both the desktop app and headless terminal workflows through `internal/ops`:
+
+```bash
+downright README.md docs/ARCHITECTURE.md          # Open file(s) in the desktop window
+cat notes.md | downright -                        # Read Markdown from stdin into a tab
+downright render SPEC.md --out spec.html          # Export standalone offline HTML
+downright check SPEC.md --json                    # Parse metrics, TOC, and blocked image count
+downright themes --json                           # List built-in and user themes
+downright assoc status                            # Inspect OS .md file-handler status
+downright update --check                          # Check GitHub Releases (Ed25519 + SHA-256)
+downright version                                 # Print build version
+```
+
+---
+
+## For developers
+
+### Prerequisites
+
+- **Go 1.27+** (`CGO_ENABLED=0` pure-Go builds across macOS, Linux, and Windows)
+- **Node.js 22+** and **npm**
+- **make** (plus `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` when building/testing on Linux)
+
+### Common `make` targets
+
+```bash
+make dev           # Build frontend bundle and launch Downright locally
+make test          # Run Go unit and integration suites with -race
+make bench         # Run 500 KB Markdown parse/sanitize/highlight benchmark (<50ms gate)
+make check         # Full local & CI gate (fmt-check, lint, test, build, repo-check, product-check)
+make site-check    # Validate the static GitHub Pages site (site/)
+make site-preview  # Preview the staged site at http://127.0.0.1:8099
+make release       # Cross-compile, package (.dmg/.exe/.deb/.rpm/AppImage), and sign dist/
+```
+
+### Performance & engineering standards
+
+Read [AGENTS.md](AGENTS.md) before modifying the renderer, scroll-sync engine, or frontend build. Speed regressions on 500 KB parsing, invariant preview `scrollHeight` geometry, or IPC payload sizing are treated as merge blockers; verify changes with `make bench` and headless Obscura checks.
+
+### Repository layout
+
+```text
+cmd/        Unified desktop + CLI binary (downright) and Ed25519 signer (downright-sign)
+internal/   Pure-Go core (ops, markdown, doc, config, theme, assoc, updater, ui)
+frontend/   Embedded Svelte 5 + TypeScript + CodeMirror 6 workspace and bundled KaTeX/Mermaid
+site/       Static GitHub Pages website (zero CDN, zero telemetry, WCAG 2.2 AA)
+assets/     Locked Split Folio vector icon (assets/brand/icon.svg) and social card (assets/social/card.svg|png)
+packaging/  macOS .dmg, Windows NSIS, and Linux .deb/.rpm/AppImage build templates
+scripts/    Repository, product/site, social-card, and cross-release verification scripts
+docs/       Architecture, operations guide, ADRs (DECISIONS/), and buildout plans (PLANS/)
+```
+
+### Project links
+
+- **Agent & contributor engineering guide:** [AGENTS.md](AGENTS.md)
+- **Website launch checklist:** [PRODUCT-CHECKLIST.md](PRODUCT-CHECKLIST.md)
+- **Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Operations & packaging:** [docs/OPERATIONS.md](docs/OPERATIONS.md)
+- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Security Policy:** [SECURITY.md](SECURITY.md)
+- **Changelog:** [CHANGELOG.md](CHANGELOG.md)
+- **License:** [LICENSE](LICENSE)

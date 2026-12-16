@@ -1,0 +1,21 @@
+name: "downright"
+arch: "${NFPM_ARCH}"
+platform: "linux"
+version: "${DOWNRIGHT_VERSION}"
+section: "editors"
+priority: "optional"
+maintainer: "Christopher Rueber <https://github.com/crueber/downright>"
+description: "Snappy offline Markdown viewer and editor"
+homepage: "https://github.com/crueber/downright"
+license: "MIT"
+contents:
+  - src: "${NFPM_BIN}"
+    dst: "/usr/bin/downright"
+    file_info:
+      mode: 0755
+  - src: "packaging/linux/downright.desktop"
+    dst: "/usr/share/applications/downright.desktop"
+  - src: "assets/brand/icon.svg"
+    dst: "/usr/share/icons/hicolor/scalable/apps/downright.svg"
+  - src: "LICENSE"
+    dst: "/usr/share/doc/downright/LICENSE"
