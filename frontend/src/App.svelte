@@ -4,19 +4,25 @@
   import EditorPane from './components/EditorPane.svelte';
   import FindBar from './components/FindBar.svelte';
   import PreviewPane from './components/PreviewPane.svelte';
+  import RecentFilesPopover from './components/RecentFilesPopover.svelte';
   import SettingsSheet from './components/SettingsSheet.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import ThemePopover from './components/ThemePopover.svelte';
   import TocRail from './components/TocRail.svelte';
   import TopBar from './components/TopBar.svelte';
+  import UnsavedChangesModal from './components/UnsavedChangesModal.svelte';
   import UpdateBanner from './components/UpdateBanner.svelte';
   import { bridge } from './lib/bridge';
   import { BUILTIN_THEMES, DEFAULT_SETTINGS, applyTheme, applyTypographyAndWidth } from './lib/theme';
   import type {
+    CloseConfirmRequest,
+    CloseConfirmScope,
+    DirtyDocSummary,
     DocStats,
     FileAssocStatus,
     MarkdownSettings,
     MenuActionType,
+    RecentFile,
     RenderResult,
     TabDocument,
     ThemeInfo,
@@ -31,6 +37,9 @@
   let tocOpen = $state(false);
   let settingsOpen = $state(false);
   let themeMenuOpen = $state(false);
+  let recentOpen = $state(false);
+  let recentFiles = $state<RecentFile[]>([]);
+  let recentError = $state('');
   let findOpen = $state(false);
   let findQuery = $state('');
   let findActiveIdx = $state(0);
@@ -53,6 +62,15 @@
   let updateStatus = $state<UpdateStatus | null>(null);
   let checkingUpdates = $state(false);
   let isWails = $state(false);
+
+  let unsavedPrompt = $state<{
+    scope: CloseConfirmScope;
+    targetTabId?: string;
+    windowName?: string;
+    docs: DirtyDocSummary[];
+  } | null>(null);
+  let unsavedSaving = $state(false);
+  let unsavedError = $state('');
 
   let splitRatio = $state(0.48);
   let sashDragging = $state(false);
@@ -111,6 +129,7 @@
   });
 
   const hasDirtyTabs = $derived(tabs.some((t) => t.dirty));
+  const openTabPaths = $derived(new Set(tabs.map((t) => t.path).filter(Boolean)));
 
   const editorFlexStyle = $derived(
     mode === 'split' ? `flex: 0 0 ${Math.max(22, Math.min(78, splitRatio * 100)).toFixed(2)}%;` : ''
@@ -227,18 +246,171 @@
     }
   }
 
-  async function closeTab(id: string): Promise<void> {
-    if (tabs.length <= 1) return;
+  async function forceCloseTab(id: string): Promise<void> {
     const idx = tabs.findIndex((t) => t.id === id);
-    if (idx === -1) return;
-
     await bridge.closeDocument(id);
     editorComp?.dropTabState(id);
+    if (tabs.length <= 1) {
+      const fresh = await bridge.newDocument();
+      tabs = [fresh];
+      selectTab(fresh.id);
+      return;
+    }
     tabs = tabs.filter((t) => t.id !== id);
-    if (activeTabId === id) {
+    if (activeTabId === id && idx !== -1) {
       const next = tabs[Math.max(0, idx - 1)];
       if (next) selectTab(next.id);
     }
+  }
+
+  async function requestCloseTab(id: string): Promise<void> {
+    if (unsavedPrompt) return;
+    if (id === activeTabId) {
+      editorComp?.flushPending();
+    }
+    const tab = tabs.find((t) => t.id === id);
+    if (!tab) return;
+
+    if (tab.dirty) {
+      unsavedError = '';
+      unsavedPrompt = {
+        scope: 'tab',
+        targetTabId: tab.id,
+        docs: [
+          {
+            id: tab.id,
+            title: tab.title,
+            path: tab.path,
+            isUntitled: !tab.path
+          }
+        ]
+      };
+      return;
+    }
+
+    if (tabs.length > 1) {
+      await forceCloseTab(tab.id);
+    } else if (isWails) {
+      await bridge.closeCurrentWindow();
+    }
+  }
+
+  function mergeDirtyDocs(backendDocs: DirtyDocSummary[]): DirtyDocSummary[] {
+    const seen = new Set<string>();
+    const out: DirtyDocSummary[] = [];
+    for (const tab of tabs) {
+      if (!tab.dirty || seen.has(tab.id)) continue;
+      seen.add(tab.id);
+      out.push({
+        id: tab.id,
+        title: tab.title,
+        path: tab.path,
+        isUntitled: !tab.path
+      });
+    }
+    for (const d of backendDocs) {
+      if (seen.has(d.id)) continue;
+      seen.add(d.id);
+      out.push(d);
+    }
+    return out;
+  }
+
+  async function handleConfirmCloseRequest(req: CloseConfirmRequest): Promise<void> {
+    if (unsavedPrompt) return;
+    editorComp?.flushPending();
+    const docs = mergeDirtyDocs(req.dirtyDocs ?? []);
+    if (docs.length === 0) {
+      if (req.scope === 'app') {
+        await bridge.confirmQuit();
+      } else {
+        await bridge.confirmCloseWindow(req.windowName);
+      }
+      return;
+    }
+    unsavedError = '';
+    unsavedPrompt = {
+      scope: req.scope,
+      windowName: req.windowName,
+      docs
+    };
+  }
+
+  async function handleUnsavedSave(): Promise<void> {
+    if (!unsavedPrompt || unsavedSaving) return;
+    unsavedSaving = true;
+    unsavedError = '';
+    const prompt = unsavedPrompt;
+
+    try {
+      for (const doc of prompt.docs) {
+        const local = tabs.find((t) => t.id === doc.id);
+        if (local) {
+          selectTab(local.id);
+          await tick();
+          const saved = await saveTab(local, false);
+          if (!saved) {
+            unsavedSaving = false;
+            unsavedPrompt = null;
+            return;
+          }
+        } else {
+          const res = await bridge.saveExistingDocument(doc.id);
+          if (!res) {
+            unsavedSaving = false;
+            unsavedPrompt = null;
+            return;
+          }
+        }
+      }
+    } catch (err) {
+      unsavedError = err instanceof Error ? err.message : 'Unable to save unsaved changes.';
+      unsavedSaving = false;
+      return;
+    }
+
+    unsavedSaving = false;
+    unsavedPrompt = null;
+
+    if (prompt.scope === 'tab' && prompt.targetTabId) {
+      await forceCloseTab(prompt.targetTabId);
+    } else if (prompt.scope === 'window') {
+      await bridge.confirmCloseWindow(prompt.windowName);
+    } else if (prompt.scope === 'app') {
+      await bridge.confirmQuit();
+    }
+  }
+
+  async function handleUnsavedDiscard(): Promise<void> {
+    if (!unsavedPrompt || unsavedSaving) return;
+    const prompt = unsavedPrompt;
+    unsavedPrompt = null;
+    unsavedError = '';
+
+    if (prompt.scope === 'tab' && prompt.targetTabId) {
+      await forceCloseTab(prompt.targetTabId);
+      return;
+    }
+
+    await bridge.discardDirtyDocuments();
+    for (const tab of tabs) {
+      if (tab.dirty) {
+        tab.dirty = false;
+        editorComp?.dropTabState(tab.id);
+      }
+    }
+
+    if (prompt.scope === 'window') {
+      await bridge.confirmCloseWindow(prompt.windowName);
+    } else if (prompt.scope === 'app') {
+      await bridge.confirmQuit();
+    }
+  }
+
+  function handleUnsavedCancel(): void {
+    if (unsavedSaving) return;
+    unsavedPrompt = null;
+    unsavedError = '';
   }
 
   async function createNewTab(): Promise<void> {
@@ -249,16 +421,75 @@
     queueMicrotask(() => editorComp?.focus());
   }
 
-  async function openFile(): Promise<void> {
-    const doc = await bridge.openFileDialog();
-    if (!doc) return;
-    const existing = tabs.find((t) => t.path && doc.path && t.path === doc.path && t.id === doc.id);
+  function openOrFocusTab(doc: TabDocument, refreshContent = false): void {
+    const existing = tabs.find(
+      (t) => t.id === doc.id || (t.path && doc.path && t.path === doc.path)
+    );
     if (existing) {
+      if (refreshContent) {
+        existing.content = doc.content;
+        existing.dirty = doc.dirty;
+      }
       selectTab(existing.id);
+      if (refreshContent) {
+        void renderTab(existing, true);
+      }
       return;
     }
     tabs = [...tabs, doc];
     selectTab(doc.id);
+  }
+
+  async function openFile(): Promise<void> {
+    const doc = await bridge.openFileDialog();
+    if (!doc) return;
+    openOrFocusTab(doc);
+    if (!isWails) {
+      recentFiles = await bridge.getRecentFiles();
+    }
+  }
+
+  function toggleRecentMenu(): void {
+    recentError = '';
+    recentOpen = !recentOpen;
+    if (recentOpen) {
+      themeMenuOpen = false;
+    }
+  }
+
+  async function handleOpenRecent(path: string): Promise<void> {
+    recentError = '';
+    const openLocal = tabs.find((t) => t.path && t.path === path);
+    if (openLocal && !isWails) {
+      selectTab(openLocal.id);
+      recentOpen = false;
+      recentFiles = (await bridge.openRecentFile(path)) ? await bridge.getRecentFiles() : recentFiles;
+      return;
+    }
+    try {
+      const doc = await bridge.openRecentFile(path);
+      if (doc) {
+        openOrFocusTab(doc);
+      }
+      recentOpen = false;
+      if (!isWails) {
+        recentFiles = await bridge.getRecentFiles();
+      }
+    } catch (err) {
+      recentError = err instanceof Error ? err.message : 'Unable to open recent file.';
+      recentFiles = await bridge.getRecentFiles();
+    }
+  }
+
+  async function handleRemoveRecent(path: string): Promise<void> {
+    recentError = '';
+    recentFiles = await bridge.removeRecentFile(path);
+  }
+
+  async function handleClearRecent(): Promise<void> {
+    recentError = '';
+    await bridge.clearRecentFiles();
+    recentFiles = [];
   }
 
   async function openStressDoc(): Promise<void> {
@@ -272,17 +503,24 @@
     selectTab(doc.id);
   }
 
-  async function saveActiveTab(saveAs = false): Promise<void> {
-    const tab = activeTab;
-    if (!tab) return;
+  async function saveTab(tab: TabDocument, saveAs = false): Promise<boolean> {
+    if (tab.id === activeTabId) {
+      editorComp?.flushPending();
+    }
     const res = saveAs
       ? await bridge.saveDocumentAs(tab.id, tab.content)
       : await bridge.saveDocument(tab.id, tab.content);
-    if (!res) return;
+    if (!res) return false;
     tab.dirty = res.dirty;
     if (res.path) tab.path = res.path;
     if (res.title) tab.title = res.title;
     tab.externalModified = false;
+    return true;
+  }
+
+  async function saveActiveTab(saveAs = false): Promise<void> {
+    if (!activeTab) return;
+    await saveTab(activeTab, saveAs);
   }
 
   function setMode(nextMode: ViewMode): void {
@@ -527,7 +765,7 @@
         void saveActiveTab(true);
         break;
       case 'close-tab':
-        if (activeTab) void closeTab(activeTab.id);
+        if (activeTab) void requestCloseTab(activeTab.id);
         break;
       case 'find':
         openFind();
@@ -591,6 +829,14 @@
   }
 
   function handleGlobalKeydown(ev: KeyboardEvent): void {
+    if (unsavedPrompt) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        handleUnsavedCancel();
+      }
+      return;
+    }
+
     const mod = ev.metaKey || ev.ctrlKey;
     if (mod && !ev.altKey) {
       if (ev.key === '1') {
@@ -625,7 +871,11 @@
       }
       if (ev.key.toLowerCase() === 'o') {
         ev.preventDefault();
-        void openFile();
+        if (ev.shiftKey) {
+          toggleRecentMenu();
+        } else {
+          void openFile();
+        }
         return;
       }
       if (ev.key.toLowerCase() === 's') {
@@ -636,6 +886,13 @@
       if (ev.key.toLowerCase() === 'n') {
         ev.preventDefault();
         void createNewTab();
+        return;
+      }
+      if (!isWails && ev.key.toLowerCase() === 'w') {
+        if (activeTab) {
+          ev.preventDefault();
+          void requestCloseTab(activeTab.id);
+        }
         return;
       }
     }
@@ -649,6 +906,8 @@
     if (ev.key === 'Escape') {
       if (settingsOpen) {
         settingsOpen = false;
+      } else if (recentOpen) {
+        recentOpen = false;
       } else if (themeMenuOpen) {
         themeMenuOpen = false;
       } else if (findOpen) {
@@ -657,14 +916,25 @@
     }
   }
 
+  function handleBeforeUnload(ev: BeforeUnloadEvent): void {
+    if (isWails) return;
+    editorComp?.flushPending();
+    if (tabs.some((t) => t.dirty)) {
+      ev.preventDefault();
+      ev.returnValue = '';
+    }
+  }
+
   onMount(async () => {
     window.addEventListener('mousemove', handleWindowMouseMove);
     window.addEventListener('mouseup', handleWindowMouseUp);
+    window.addEventListener('beforeunload', handleBeforeUnload);
     document.addEventListener('keydown', handleGlobalKeydown);
 
     const boot = await bridge.bootstrap();
     isWails = boot.isWails;
     settings = boot.config;
+    recentFiles = boot.recentFiles ?? [];
     themes = boot.themes;
     fileAssoc = boot.fileAssoc;
     tabs = boot.tabs;
@@ -679,16 +949,10 @@
 
     unsubEvents = bridge.subscribeEvents({
       onOpenFile(doc) {
-        const existing = tabs.find((t) => t.id === doc.id || (t.path && doc.path && t.path === doc.path));
-        if (existing) {
-          existing.content = doc.content;
-          existing.dirty = doc.dirty;
-          selectTab(existing.id);
-          void renderTab(existing, true);
-        } else {
-          tabs = [...tabs, doc];
-          selectTab(doc.id);
-        }
+        openOrFocusTab(doc, true);
+      },
+      onRecentFiles(files) {
+        recentFiles = files;
       },
       onExternalChange(payload) {
         const target = tabs.find((t) => t.id === payload.id || (t.path && t.path === payload.path));
@@ -706,6 +970,9 @@
       },
       onMenuAction(action) {
         handleMenuAction(action);
+      },
+      onConfirmClose(req) {
+        void handleConfirmCloseRequest(req);
       }
     });
   });
@@ -713,6 +980,7 @@
   onDestroy(() => {
     window.removeEventListener('mousemove', handleWindowMouseMove);
     window.removeEventListener('mouseup', handleWindowMouseUp);
+    window.removeEventListener('beforeunload', handleBeforeUnload);
     document.removeEventListener('keydown', handleGlobalKeydown);
     unsubEvents?.();
   });
@@ -727,20 +995,26 @@
     {findOpen}
     {settingsOpen}
     {themeMenuOpen}
+    {recentOpen}
+    recentCount={recentFiles.length}
     {activeTheme}
     {isFluidActive}
     {widthTooltip}
     {readProgressPct}
     onSelectTab={selectTab}
-    onCloseTab={(id) => void closeTab(id)}
+    onCloseTab={(id) => void requestCloseTab(id)}
     onNewTab={() => void createNewTab()}
     onOpenFile={() => void openFile()}
+    onToggleRecent={toggleRecentMenu}
     onOpenStressDoc={() => void openStressDoc()}
     onSetMode={setMode}
     onToggleToc={() => (tocOpen = !tocOpen)}
     onToggleFind={() => (findOpen ? closeFind() : openFind())}
     onToggleWidth={toggleWidthContextual}
-    onToggleThemeMenu={() => (themeMenuOpen = !themeMenuOpen)}
+    onToggleThemeMenu={() => {
+      recentOpen = false;
+      themeMenuOpen = !themeMenuOpen;
+    }}
     onExportHtml={() => void handleExportHtml()}
     onPrint={() => window.print()}
     onOpenSettings={() => (settingsOpen = true)}
@@ -845,6 +1119,17 @@
   onClose={() => (themeMenuOpen = false)}
 />
 
+<RecentFilesPopover
+  open={recentOpen}
+  files={recentFiles}
+  openPaths={openTabPaths}
+  errorMessage={recentError}
+  onOpenFile={(path) => void handleOpenRecent(path)}
+  onRemoveFile={(path) => void handleRemoveRecent(path)}
+  onClearAll={() => void handleClearRecent()}
+  onClose={() => (recentOpen = false)}
+/>
+
 <SettingsSheet
   open={settingsOpen}
   {settings}
@@ -858,4 +1143,15 @@
   onCheckUpdates={() => void handleCheckUpdates()}
   onInstallUpdate={() => void handleInstallUpdate()}
   onClose={() => (settingsOpen = false)}
+/>
+
+<UnsavedChangesModal
+  open={unsavedPrompt !== null}
+  scope={unsavedPrompt?.scope ?? 'tab'}
+  docs={unsavedPrompt?.docs ?? []}
+  saving={unsavedSaving}
+  errorMessage={unsavedError}
+  onSave={() => void handleUnsavedSave()}
+  onDiscard={() => void handleUnsavedDiscard()}
+  onCancel={handleUnsavedCancel}
 />

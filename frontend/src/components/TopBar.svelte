@@ -9,6 +9,8 @@
     findOpen: boolean;
     settingsOpen: boolean;
     themeMenuOpen: boolean;
+    recentOpen: boolean;
+    recentCount: number;
     activeTheme: ThemeInfo;
     isFluidActive: boolean;
     widthTooltip: string;
@@ -17,6 +19,7 @@
     onCloseTab: (id: string) => void;
     onNewTab: () => void;
     onOpenFile: () => void;
+    onToggleRecent: () => void;
     onOpenStressDoc: () => void;
     onSetMode: (mode: ViewMode) => void;
     onToggleToc: () => void;
@@ -36,6 +39,8 @@
     findOpen,
     settingsOpen,
     themeMenuOpen,
+    recentOpen,
+    recentCount,
     activeTheme,
     isFluidActive,
     widthTooltip,
@@ -44,6 +49,7 @@
     onCloseTab,
     onNewTab,
     onOpenFile,
+    onToggleRecent,
     onOpenStressDoc,
     onSetMode,
     onToggleToc,
@@ -87,7 +93,7 @@
             <span class="tab-dirty" aria-label="Unsaved changes"></span>
           {/if}
           <span class="tab-title">{tab.title}</span>
-          {#if tabs.length > 1}
+          {#if tabs.length > 1 || tab.dirty}
             <button
               type="button"
               class="tab-close"
@@ -122,6 +128,21 @@
       onclick={onOpenFile}
     >
       Open&hellip;
+    </button>
+    <button
+      type="button"
+      class="tab-action-btn"
+      class:is-active={recentOpen}
+      id="btn-recent-files"
+      aria-haspopup="menu"
+      aria-expanded={recentOpen}
+      title="Recent files (⌘/Ctrl+Shift+O)"
+      onclick={(ev) => {
+        ev.stopPropagation();
+        onToggleRecent();
+      }}
+    >
+      Recent{#if recentCount > 0} ({recentCount}){/if}
     </button>
     <button
       type="button"

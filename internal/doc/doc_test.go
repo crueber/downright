@@ -1,6 +1,7 @@
 package doc
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -45,7 +46,7 @@ func TestOpenSaveCRLFAndPermissions(t *testing.T) {
 		t.Fatalf("expected existing doc ID %q, got %+v err=%v", d.ID, dDup, err)
 	}
 
-	// UpdateContent marks Dirty and writes recovery swap
+	// UpdateContent marks Dirty without blocking on synchronous swap disk I/O
 	updated, err := mgr.UpdateContent(d.ID, "# Title\nEdited line\n")
 	if err != nil {
 		t.Fatalf("UpdateContent() error = %v", err)
@@ -54,8 +55,14 @@ func TestOpenSaveCRLFAndPermissions(t *testing.T) {
 		t.Fatalf("expected Dirty = true after UpdateContent")
 	}
 	swapFile := filepath.Join(recDir, d.ID+".swap.json")
+	if _, err := os.Stat(swapFile); !os.IsNotExist(err) {
+		t.Fatalf("expected swap file not to be written synchronously on UpdateContent, stat err = %v", err)
+	}
+	if err := mgr.FlushSwap(d.ID); err != nil {
+		t.Fatalf("FlushSwap() error = %v", err)
+	}
 	if _, err := os.Stat(swapFile); err != nil {
-		t.Fatalf("expected recovery swap file %q to exist: %v", swapFile, err)
+		t.Fatalf("expected recovery swap file %q to exist after FlushSwap: %v", swapFile, err)
 	}
 
 	// Save preserves CRLF + 0750 perm and removes swap file
@@ -139,9 +146,12 @@ func TestUntitledMemorySaveAsReloadAndClose(t *testing.T) {
 		t.Fatalf("List len = %d, want 2", len(list))
 	}
 
-	// Update again then Close should remove swap
+	// Update again, flush swap, then Close should remove swap
 	if _, err := mgr.UpdateContent(saved.ID, "Dirty before close"); err != nil {
 		t.Fatal(err)
+	}
+	if err := mgr.FlushSwap(saved.ID); err != nil {
+		t.Fatalf("FlushSwap() error = %v", err)
 	}
 	swapFile := filepath.Join(recDir, saved.ID+".swap.json")
 	if _, err := os.Stat(swapFile); err != nil {
@@ -358,4 +368,188 @@ func TestExternalChangeWatcher(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatalf("expected external file change notification within timeout")
+}
+
+func TestSwapDebounceCoalescesRapidEdits(t *testing.T) {
+	dir := t.TempDir()
+	recDir := filepath.Join(dir, "recovery")
+	mgr := NewManager(recDir, nil)
+	defer mgr.CloseAll()
+	mgr.SetSwapTiming(45*time.Millisecond, 250*time.Millisecond)
+
+	unt := mgr.CreateUntitled()
+	swapFile := filepath.Join(recDir, unt.ID+".swap.json")
+
+	for i := 1; i <= 40; i++ {
+		if _, err := mgr.UpdateContent(unt.ID, "edit-"+strings.Repeat("x", i)); err != nil {
+			t.Fatalf("UpdateContent(%d) error = %v", i, err)
+		}
+	}
+
+	if _, err := os.Stat(swapFile); !os.IsNotExist(err) {
+		t.Fatalf("swap file written synchronously during rapid edits: %v", err)
+	}
+	if got := mgr.SwapWriteCount(); got != 0 {
+		t.Fatalf("SwapWriteCount immediately after edits = %d, want 0", got)
+	}
+
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(swapFile); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	raw, err := os.ReadFile(swapFile)
+	if err != nil {
+		t.Fatalf("expected debounced swap file %q: %v", swapFile, err)
+	}
+	var rec swapRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		t.Fatalf("invalid swap JSON: %v", err)
+	}
+	want := "edit-" + strings.Repeat("x", 40)
+	if rec.Content != want {
+		t.Fatalf("swap content = %q, want %q", rec.Content, want)
+	}
+	if got := mgr.SwapWriteCount(); got != 1 {
+		t.Fatalf("SwapWriteCount after coalesced burst = %d, want 1", got)
+	}
+}
+
+func TestSwapMaxWaitFlushesDuringContinuousEditing(t *testing.T) {
+	dir := t.TempDir()
+	recDir := filepath.Join(dir, "recovery")
+	mgr := NewManager(recDir, nil)
+	defer mgr.CloseAll()
+	mgr.SetSwapTiming(80*time.Millisecond, 120*time.Millisecond)
+
+	unt := mgr.CreateUntitled()
+	swapFile := filepath.Join(recDir, unt.ID+".swap.json")
+
+	// Continuously edit faster than the 80ms idle debounce so maxWait (120ms) forces a write.
+	for i := 0; i < 10; i++ {
+		if _, err := mgr.UpdateContent(unt.ID, strings.Repeat("a", i+1)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	if _, err := os.Stat(swapFile); err != nil {
+		t.Fatalf("expected swap file to flush within maxWait during continuous edits: %v", err)
+	}
+	if got := mgr.SwapWriteCount(); got < 1 {
+		t.Fatalf("expected SwapWriteCount >= 1, got %d", got)
+	}
+}
+
+func TestSwapCancelledOnSaveReloadAndClose(t *testing.T) {
+	dir := t.TempDir()
+	recDir := filepath.Join(dir, "recovery")
+	fileA := filepath.Join(dir, "a.md")
+	fileB := filepath.Join(dir, "b.md")
+	if err := os.WriteFile(fileA, []byte("initial A"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fileB, []byte("initial B"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager(recDir, nil)
+	defer mgr.CloseAll()
+	mgr.SetSwapTiming(60*time.Millisecond, 200*time.Millisecond)
+
+	docA, err := mgr.OpenFile(fileA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	docB, err := mgr.OpenFile(fileB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	docC := mgr.CreateUntitled()
+
+	if _, err := mgr.UpdateContent(docA.ID, "edited A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Save(docA.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := mgr.UpdateContent(docB.ID, "edited B"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Reload(docB.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := mgr.UpdateContent(docC.ID, "edited C"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.Close(docC.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait past swapDebounce; none of the saved/reloaded/closed docs should write a swap file.
+	time.Sleep(140 * time.Millisecond)
+
+	for _, id := range []string{docA.ID, docB.ID, docC.ID} {
+		swapFile := filepath.Join(recDir, id+".swap.json")
+		if _, err := os.Stat(swapFile); !os.IsNotExist(err) {
+			t.Fatalf("unexpected swap file %q present after Save/Reload/Close (err=%v)", swapFile, err)
+		}
+	}
+	if got := mgr.SwapWriteCount(); got != 0 {
+		t.Fatalf("expected 0 swap writes after Save/Reload/Close, got %d", got)
+	}
+}
+
+func TestDirtyDocumentsTracking(t *testing.T) {
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "tracked.md")
+	if err := os.WriteFile(filePath, []byte("# Clean\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager("", nil)
+	defer mgr.CloseAll()
+
+	d1, err := mgr.OpenFile(filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2 := mgr.CreateUntitled()
+	if mgr.HasDirty() || len(mgr.DirtyDocuments()) != 0 {
+		t.Fatalf("expected no dirty docs initially, got %+v", mgr.DirtyDocuments())
+	}
+
+	if _, err := mgr.UpdateContent(d1.ID, "# Dirty 1\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.UpdateContent(d2.ID, "# Dirty 2\n"); err != nil {
+		t.Fatal(err)
+	}
+	if !mgr.HasDirty() {
+		t.Fatal("expected HasDirty = true")
+	}
+	dirty := mgr.DirtyDocuments()
+	if len(dirty) != 2 || dirty[0].ID != d1.ID || dirty[1].ID != d2.ID {
+		t.Fatalf("DirtyDocuments = %+v, want [%s, %s]", dirty, d1.ID, d2.ID)
+	}
+
+	if _, err := mgr.Save(d1.ID); err != nil {
+		t.Fatal(err)
+	}
+	dirty = mgr.DirtyDocuments()
+	if len(dirty) != 1 || dirty[0].ID != d2.ID {
+		t.Fatalf("after Save(d1), DirtyDocuments = %+v, want [%s]", dirty, d2.ID)
+	}
+
+	if err := mgr.Close(d2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if mgr.HasDirty() || len(mgr.DirtyDocuments()) != 0 {
+		t.Fatalf("expected no dirty docs after closing d2, got %+v", mgr.DirtyDocuments())
+	}
 }

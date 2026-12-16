@@ -149,10 +149,32 @@ export interface SaveResult {
   savedAt: string;
 }
 
+export interface DirtyDocSummary {
+  id: string;
+  title: string;
+  path: string;
+  isUntitled: boolean;
+}
+
+export type CloseConfirmScope = 'tab' | 'window' | 'app';
+
+export interface CloseConfirmRequest {
+  scope: CloseConfirmScope;
+  windowName?: string;
+  dirtyDocs: DirtyDocSummary[];
+}
+
+export interface RecentFile {
+  path: string;
+  title: string;
+  openedAt?: string;
+}
+
 export interface BootstrapState {
   tabs: TabDocument[];
   activeTabId?: string;
   config: MarkdownSettings;
+  recentFiles: RecentFile[];
   themes: ThemeInfo[];
   fileAssoc: FileAssocStatus;
   appVersion: string;

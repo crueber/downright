@@ -27,6 +27,13 @@ var (
 	ErrUnsafeAssetPath = errors.New("unsafe local asset path")
 )
 
+const (
+	// DefaultSwapDebounce is the idle delay before persisting a crash-recovery swap file.
+	DefaultSwapDebounce = 2 * time.Second
+	// DefaultSwapMaxWait bounds how long continuous typing can defer a swap write.
+	DefaultSwapMaxWait = 5 * time.Second
+)
+
 // Document represents an open Markdown document in Downright.
 type Document struct {
 	ID         string    `json:"id"`
@@ -41,9 +48,20 @@ type Document struct {
 }
 
 type docEntry struct {
-	doc         Document
-	perm        fs.FileMode
-	ignoreUntil time.Time
+	doc            Document
+	perm           fs.FileMode
+	ignoreUntil    time.Time
+	contentGen     uint64
+	cleanGen       uint64
+	swappedGen     uint64
+	swapPending    bool
+	firstPendingAt time.Time
+	swapDueAt      time.Time
+}
+
+type swapSnapshot struct {
+	doc Document
+	gen uint64
 }
 
 type swapRecord struct {
@@ -61,12 +79,19 @@ type Manager struct {
 	recoveryDir      string
 	onExternalChange func(docID string)
 
-	mu          sync.RWMutex
-	docs        map[string]*docEntry
-	order       []string
-	watchedDirs map[string]int
-	nextID      atomic.Uint64
-	untitledSeq atomic.Uint64
+	mu           sync.RWMutex
+	docs         map[string]*docEntry
+	order        []string
+	watchedDirs  map[string]int
+	nextID       atomic.Uint64
+	untitledSeq  atomic.Uint64
+	closed       bool
+	swapDebounce time.Duration
+	swapMaxWait  time.Duration
+
+	swapWakeCh chan struct{}
+	swapMu     sync.Mutex
+	swapWrites atomic.Uint64
 
 	watcher *fsnotify.Watcher
 	doneCh  chan struct{}
@@ -81,6 +106,9 @@ func NewManager(recoveryDir string, onExternalChange func(docID string)) *Manage
 		onExternalChange: onExternalChange,
 		docs:             make(map[string]*docEntry),
 		watchedDirs:      make(map[string]int),
+		swapDebounce:     DefaultSwapDebounce,
+		swapMaxWait:      DefaultSwapMaxWait,
+		swapWakeCh:       make(chan struct{}, 1),
 		doneCh:           make(chan struct{}),
 	}
 
@@ -89,8 +117,33 @@ func NewManager(recoveryDir string, onExternalChange func(docID string)) *Manage
 		m.wg.Add(1)
 		go m.watchLoop(w)
 	}
+	if m.recoveryDir != "" {
+		m.wg.Add(1)
+		go m.swapLoop()
+	}
 
 	return m
+}
+
+// SetSwapTiming configures the idle debounce and maximum wait before writing swap files.
+// Intended primarily for deterministic testing; negative durations are clamped to 0.
+func (m *Manager) SetSwapTiming(debounce, maxWait time.Duration) {
+	if debounce < 0 {
+		debounce = 0
+	}
+	if maxWait < 0 {
+		maxWait = 0
+	}
+	m.mu.Lock()
+	m.swapDebounce = debounce
+	m.swapMaxWait = maxWait
+	m.mu.Unlock()
+	m.wakeSwapLoop()
+}
+
+// SwapWriteCount reports the total number of completed background/flushed swap file writes.
+func (m *Manager) SwapWriteCount() uint64 {
+	return m.swapWrites.Load()
 }
 
 func (m *Manager) newDocID() string {
@@ -235,8 +288,36 @@ func (m *Manager) List() []*Document {
 	return out
 }
 
+// HasDirty reports whether any open document has unsaved changes.
+func (m *Manager) HasDirty() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	for _, id := range m.order {
+		if ent, ok := m.docs[id]; ok && ent.doc.Dirty {
+			return true
+		}
+	}
+	return false
+}
+
+// DirtyDocuments returns defensive copies of all open Documents with unsaved changes in open order.
+func (m *Manager) DirtyDocuments() []*Document {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var out []*Document
+	for _, id := range m.order {
+		if ent, ok := m.docs[id]; ok && ent.doc.Dirty {
+			cp := ent.doc
+			out = append(out, &cp)
+		}
+	}
+	return out
+}
+
 // UpdateContent replaces the in-memory content of docID, marks it dirty,
-// and writes a crash-recovery swap file if recoveryDir is configured.
+// and schedules a debounced crash-recovery swap write if recoveryDir is configured.
 func (m *Manager) UpdateContent(docID, content string) (*Document, error) {
 	_, norm := detectAndNormalize([]byte(content))
 
@@ -248,11 +329,30 @@ func (m *Manager) UpdateContent(docID, content string) (*Document, error) {
 	}
 	ent.doc.Content = norm
 	ent.doc.Dirty = true
+	ent.contentGen++
+
+	shouldWake := false
+	if m.recoveryDir != "" && !m.closed {
+		now := time.Now()
+		if !ent.swapPending {
+			ent.swapPending = true
+			ent.firstPendingAt = now
+		}
+		dueAt := now.Add(m.swapDebounce)
+		if m.swapMaxWait > 0 {
+			maxAt := ent.firstPendingAt.Add(m.swapMaxWait)
+			if maxAt.Before(dueAt) {
+				dueAt = maxAt
+			}
+		}
+		ent.swapDueAt = dueAt
+		shouldWake = true
+	}
 	cp := ent.doc
 	m.mu.Unlock()
 
-	if err := m.writeSwap(cp); err != nil {
-		return &cp, err
+	if shouldWake {
+		m.wakeSwapLoop()
 	}
 	return &cp, nil
 }
@@ -276,6 +376,7 @@ func (m *Manager) Save(docID string) (*Document, error) {
 		perm = 0o644
 	}
 	payload := encodeLineEndings(ent.doc.Content, ent.doc.LineEnding)
+	savedGen := ent.contentGen
 	ent.ignoreUntil = time.Now().Add(400 * time.Millisecond)
 	m.mu.Unlock()
 
@@ -290,13 +391,24 @@ func (m *Manager) Save(docID string) (*Document, error) {
 		m.mu.Unlock()
 		return nil, ErrNotFound
 	}
-	ent.doc.Dirty = false
 	ent.doc.ModTime = modTime
 	ent.ignoreUntil = time.Now().Add(250 * time.Millisecond)
+	shouldRemoveSwap := ent.contentGen == savedGen
+	if shouldRemoveSwap {
+		ent.doc.Dirty = false
+		ent.cleanGen = savedGen
+		ent.swapPending = false
+		ent.firstPendingAt = time.Time{}
+		ent.swapDueAt = time.Time{}
+	}
 	cp := ent.doc
 	m.mu.Unlock()
 
-	m.removeSwap(docID)
+	if shouldRemoveSwap {
+		m.swapMu.Lock()
+		m.removeSwap(docID)
+		m.swapMu.Unlock()
+	}
 	return &cp, nil
 }
 
@@ -324,6 +436,7 @@ func (m *Manager) SaveAs(docID, newPath string) (*Document, error) {
 		perm = 0o644
 	}
 	payload := encodeLineEndings(ent.doc.Content, ent.doc.LineEnding)
+	savedGen := ent.contentGen
 	oldBase := ent.doc.BaseDir
 	newBase := filepath.Dir(absPath)
 	ent.ignoreUntil = time.Now().Add(400 * time.Millisecond)
@@ -344,9 +457,16 @@ func (m *Manager) SaveAs(docID, newPath string) (*Document, error) {
 	ent.doc.Title = filepath.Base(absPath)
 	ent.doc.BaseDir = newBase
 	ent.doc.IsUntitled = false
-	ent.doc.Dirty = false
 	ent.doc.ModTime = modTime
 	ent.ignoreUntil = time.Now().Add(250 * time.Millisecond)
+	shouldRemoveSwap := ent.contentGen == savedGen
+	if shouldRemoveSwap {
+		ent.doc.Dirty = false
+		ent.cleanGen = savedGen
+		ent.swapPending = false
+		ent.firstPendingAt = time.Time{}
+		ent.swapDueAt = time.Time{}
+	}
 	if oldBase != newBase {
 		if oldBase != "" {
 			m.unwatchDirLocked(oldBase)
@@ -356,7 +476,11 @@ func (m *Manager) SaveAs(docID, newPath string) (*Document, error) {
 	cp := ent.doc
 	m.mu.Unlock()
 
-	m.removeSwap(docID)
+	if shouldRemoveSwap {
+		m.swapMu.Lock()
+		m.removeSwap(docID)
+		m.swapMu.Unlock()
+	}
 	return &cp, nil
 }
 
@@ -396,10 +520,17 @@ func (m *Manager) Reload(docID string) (*Document, error) {
 	ent.doc.Dirty = false
 	ent.doc.ModTime = info.ModTime()
 	ent.perm = info.Mode().Perm()
+	ent.contentGen++
+	ent.cleanGen = ent.contentGen
+	ent.swapPending = false
+	ent.firstPendingAt = time.Time{}
+	ent.swapDueAt = time.Time{}
 	cp := ent.doc
 	m.mu.Unlock()
 
+	m.swapMu.Lock()
 	m.removeSwap(docID)
+	m.swapMu.Unlock()
 	return &cp, nil
 }
 
@@ -424,13 +555,16 @@ func (m *Manager) Close(docID string) error {
 	}
 	m.mu.Unlock()
 
+	m.swapMu.Lock()
 	m.removeSwap(docID)
+	m.swapMu.Unlock()
 	return nil
 }
 
 // CloseAll closes the fsnotify watcher, waits for background goroutines to exit, and clears open docs.
 func (m *Manager) CloseAll() {
 	m.mu.Lock()
+	m.closed = true
 	for id := range m.docs {
 		delete(m.docs, id)
 	}
@@ -669,6 +803,198 @@ func (m *Manager) watchLoop(w *fsnotify.Watcher) {
 			}
 		}
 	}
+}
+
+// FlushSwap immediately persists any pending crash-recovery swap file for docID.
+func (m *Manager) FlushSwap(docID string) error {
+	if m.recoveryDir == "" {
+		return nil
+	}
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil
+	}
+	ent, ok := m.docs[docID]
+	if !ok {
+		m.mu.Unlock()
+		return ErrNotFound
+	}
+	if !ent.doc.Dirty || ent.contentGen <= ent.swappedGen {
+		ent.swapPending = false
+		ent.firstPendingAt = time.Time{}
+		ent.swapDueAt = time.Time{}
+		m.mu.Unlock()
+		return nil
+	}
+	snap := swapSnapshot{
+		doc: ent.doc,
+		gen: ent.contentGen,
+	}
+	ent.swapPending = false
+	ent.firstPendingAt = time.Time{}
+	ent.swapDueAt = time.Time{}
+	m.mu.Unlock()
+
+	return m.writeSwapGuarded(snap.doc, snap.gen)
+}
+
+// FlushAllSwaps immediately persists pending crash-recovery swap files for all dirty open documents.
+func (m *Manager) FlushAllSwaps() error {
+	if m.recoveryDir == "" {
+		return nil
+	}
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil
+	}
+	var snaps []swapSnapshot
+	for _, id := range m.order {
+		ent, ok := m.docs[id]
+		if !ok || !ent.doc.Dirty || ent.contentGen <= ent.swappedGen {
+			continue
+		}
+		snaps = append(snaps, swapSnapshot{
+			doc: ent.doc,
+			gen: ent.contentGen,
+		})
+		ent.swapPending = false
+		ent.firstPendingAt = time.Time{}
+		ent.swapDueAt = time.Time{}
+	}
+	m.mu.Unlock()
+
+	var firstErr error
+	for _, snap := range snaps {
+		if err := m.writeSwapGuarded(snap.doc, snap.gen); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func (m *Manager) wakeSwapLoop() {
+	if m.swapWakeCh == nil {
+		return
+	}
+	select {
+	case m.swapWakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func stopAndDrainTimer(t *time.Timer) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
+}
+
+func (m *Manager) swapLoop() {
+	defer m.wg.Done()
+
+	timer := time.NewTimer(time.Hour)
+	stopAndDrainTimer(timer)
+	defer timer.Stop()
+
+	for {
+		now := time.Now()
+		var due []swapSnapshot
+		var nextDueAt time.Time
+
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			return
+		}
+		for _, ent := range m.docs {
+			if !ent.swapPending {
+				continue
+			}
+			if !now.Before(ent.swapDueAt) {
+				if ent.doc.Dirty && ent.contentGen > ent.cleanGen {
+					due = append(due, swapSnapshot{
+						doc: ent.doc,
+						gen: ent.contentGen,
+					})
+				}
+				ent.swapPending = false
+				ent.firstPendingAt = time.Time{}
+				ent.swapDueAt = time.Time{}
+			} else if nextDueAt.IsZero() || ent.swapDueAt.Before(nextDueAt) {
+				nextDueAt = ent.swapDueAt
+			}
+		}
+		m.mu.Unlock()
+
+		for _, snap := range due {
+			_ = m.writeSwapGuarded(snap.doc, snap.gen)
+		}
+
+		if len(due) > 0 {
+			// Re-evaluate deadlines in case writes took long enough for other entries to come due.
+			continue
+		}
+
+		if nextDueAt.IsZero() {
+			select {
+			case <-m.doneCh:
+				return
+			case <-m.swapWakeCh:
+			}
+			continue
+		}
+
+		wait := time.Until(nextDueAt)
+		if wait <= 0 {
+			continue
+		}
+		timer.Reset(wait)
+		select {
+		case <-m.doneCh:
+			stopAndDrainTimer(timer)
+			return
+		case <-m.swapWakeCh:
+			stopAndDrainTimer(timer)
+		case <-timer.C:
+		}
+	}
+}
+
+func (m *Manager) writeSwapGuarded(snap Document, snapGen uint64) error {
+	m.swapMu.Lock()
+	defer m.swapMu.Unlock()
+
+	m.mu.RLock()
+	if m.closed {
+		m.mu.RUnlock()
+		return nil
+	}
+	ent, ok := m.docs[snap.ID]
+	stillDirty := ok && ent.doc.Dirty && snapGen > ent.cleanGen
+	m.mu.RUnlock()
+
+	if !stillDirty {
+		return nil
+	}
+	if err := m.writeSwap(snap); err != nil {
+		return err
+	}
+	m.swapWrites.Add(1)
+
+	m.mu.Lock()
+	if !m.closed {
+		if ent, ok := m.docs[snap.ID]; ok && snapGen > ent.swappedGen {
+			ent.swappedGen = snapGen
+		}
+	}
+	m.mu.Unlock()
+	return nil
 }
 
 func (m *Manager) swapPath(docID string) string {

@@ -1,4 +1,4 @@
-import { Call, Events } from '@wailsio/runtime';
+import { Call, Events, Window } from '@wailsio/runtime';
 import {
   createInitialFallbackTabs,
   exportStandaloneHtmlFallback,
@@ -10,9 +10,11 @@ import {
 import { BUILTIN_THEMES, DEFAULT_SETTINGS } from './theme';
 import type {
   BootstrapState,
+  CloseConfirmRequest,
   FileAssocStatus,
   MarkdownSettings,
   MenuActionType,
+  RecentFile,
   RenderResult,
   SaveResult,
   SearchResult,
@@ -23,6 +25,8 @@ import type {
 
 const SERVICE = 'github.com/crueber/downright/internal/ui.AppService';
 const CONFIG_STORAGE_KEY = 'downright.preview.config.v1';
+const RECENT_STORAGE_KEY = 'downright.preview.recent.v1';
+const MAX_RECENT_FILES = 10;
 
 interface WailsGlobalProbe {
   chrome?: { webview?: { postMessage?: unknown } };
@@ -57,6 +61,7 @@ let fallbackAssoc: FileAssocStatus = {
     'Double-clicking Markdown files opens them directly in Downright (macOS Launch Services / Linux xdg-mime / Windows Default Apps).'
 };
 let untitledCounter = 1;
+let currentWindowName = '';
 
 function loadFallbackConfig(): MarkdownSettings {
   try {
@@ -74,6 +79,67 @@ function saveFallbackConfig(cfg: MarkdownSettings): void {
   } catch {
     // Ignore storage quota errors
   }
+}
+
+function normalizeFallbackRecent(items: RecentFile[]): RecentFile[] {
+  const seen = new Set<string>();
+  const out: RecentFile[] = [];
+  for (const item of items) {
+    const path = String(item.path ?? '').trim();
+    if (!path || seen.has(path)) continue;
+    seen.add(path);
+    const parts = path.split(/[\\/]/);
+    const base = parts[parts.length - 1] || path;
+    out.push({
+      path,
+      title: String(item.title ?? '').trim() || base,
+      openedAt: item.openedAt
+    });
+    if (out.length >= MAX_RECENT_FILES) break;
+  }
+  return out;
+}
+
+function loadFallbackRecent(): RecentFile[] {
+  try {
+    const raw = localStorage.getItem(RECENT_STORAGE_KEY);
+    if (raw !== null) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return normalizeFallbackRecent(parsed as RecentFile[]);
+      }
+    }
+  } catch {
+    // Fall back to seeded tabs
+  }
+  return normalizeFallbackRecent(
+    createInitialFallbackTabs()
+      .filter((t) => Boolean(t.path))
+      .map((t) => ({ path: t.path, title: t.title, openedAt: new Date().toISOString() }))
+  );
+}
+
+function saveFallbackRecent(items: RecentFile[]): void {
+  try {
+    localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(normalizeFallbackRecent(items)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+let fallbackRecent: RecentFile[] = loadFallbackRecent();
+
+function addFallbackRecent(path: string, title?: string): RecentFile[] {
+  const p = path.trim();
+  if (!p) return fallbackRecent;
+  const parts = p.split(/[\\/]/);
+  const resolvedTitle = (title ?? '').trim() || parts[parts.length - 1] || p;
+  fallbackRecent = normalizeFallbackRecent([
+    { path: p, title: resolvedTitle, openedAt: new Date().toISOString() },
+    ...fallbackRecent
+  ]);
+  saveFallbackRecent(fallbackRecent);
+  return [...fallbackRecent];
 }
 
 function normalizeTheme(raw: Record<string, unknown>): ThemeInfo {
@@ -139,6 +205,8 @@ export interface EventHandlers {
   onExternalChange?: (payload: { id: string; path: string; content?: string }) => void;
   onUpdateAvailable?: (status: UpdateStatus) => void;
   onMenuAction?: (action: MenuActionType) => void;
+  onConfirmClose?: (req: CloseConfirmRequest) => void;
+  onRecentFiles?: (files: RecentFile[]) => void;
 }
 
 export const bridge = {
@@ -146,8 +214,17 @@ export const bridge = {
     return wailsActive;
   },
 
+  getWindowName(): string {
+    return currentWindowName;
+  },
+
   async bootstrap(): Promise<BootstrapState> {
     if (wailsActive) {
+      try {
+        currentWindowName = await Window.Name();
+      } catch {
+        currentWindowName = '';
+      }
       try {
         const raw = await callGo<Record<string, unknown>>('GetInitialState');
         const rawTabs = (raw.tabs ?? raw.documents ?? []) as TabDocument[];
@@ -155,10 +232,12 @@ export const bridge = {
           ? raw.themes.map((t) => normalizeTheme(t as Record<string, unknown>))
           : BUILTIN_THEMES;
         const rawAssoc = (raw.fileAssoc ?? raw.assoc ?? {}) as Record<string, unknown>;
+        const rawRecent = Array.isArray(raw.recentFiles) ? (raw.recentFiles as RecentFile[]) : [];
         return {
           tabs: rawTabs.length ? rawTabs : createInitialFallbackTabs(),
           activeTabId: raw.activeTabId ? String(raw.activeTabId) : rawTabs[0]?.id,
           config: { ...DEFAULT_SETTINGS, ...((raw.config as Partial<MarkdownSettings>) ?? {}) },
+          recentFiles: rawRecent,
           themes: rawThemes.length ? rawThemes : BUILTIN_THEMES,
           fileAssoc: normalizeAssoc(rawAssoc),
           appVersion: String(raw.appVersion ?? raw.version ?? '1.0.0'),
@@ -172,6 +251,7 @@ export const bridge = {
     return {
       tabs: createInitialFallbackTabs(),
       config: { ...fallbackConfig },
+      recentFiles: [...fallbackRecent],
       themes: BUILTIN_THEMES,
       fileAssoc: { ...fallbackAssoc },
       appVersion: '1.0.0-preview',
@@ -230,6 +310,7 @@ export const bridge = {
           return;
         }
         const content = await file.text();
+        addFallbackRecent(file.name, file.name);
         resolve({
           id: `tab-local-${Date.now()}`,
           title: file.name,
@@ -247,6 +328,57 @@ export const bridge = {
     });
   },
 
+  async getRecentFiles(): Promise<RecentFile[]> {
+    if (wailsActive) {
+      try {
+        const list = await callGo<RecentFile[] | null>('GetRecentFiles');
+        return Array.isArray(list) ? list : [];
+      } catch {
+        return [];
+      }
+    }
+    return [...fallbackRecent];
+  },
+
+  async openRecentFile(path: string): Promise<TabDocument | null> {
+    if (wailsActive) {
+      return await callGo<TabDocument | null>('OpenRecentFile', path);
+    }
+    const existingFallback = createInitialFallbackTabs().find((t) => t.path === path);
+    addFallbackRecent(path, existingFallback?.title);
+    if (existingFallback) {
+      return { ...existingFallback, dirty: false };
+    }
+    const parts = path.split(/[\\/]/);
+    const title = parts[parts.length - 1] || path;
+    return {
+      id: `tab-recent-${Date.now()}`,
+      title,
+      path,
+      dirty: false,
+      content: `# ${title}\n\nReopened from Recent Files (\`${path}\`).\n`
+    };
+  },
+
+  async removeRecentFile(path: string): Promise<RecentFile[]> {
+    if (wailsActive) {
+      const list = await callGo<RecentFile[] | null>('RemoveRecentFile', path);
+      return Array.isArray(list) ? list : [];
+    }
+    fallbackRecent = fallbackRecent.filter((it) => it.path !== path);
+    saveFallbackRecent(fallbackRecent);
+    return [...fallbackRecent];
+  },
+
+  async clearRecentFiles(): Promise<void> {
+    if (wailsActive) {
+      await callGo<void>('ClearRecentFiles');
+      return;
+    }
+    fallbackRecent = [];
+    saveFallbackRecent([]);
+  },
+
   async newDocument(): Promise<TabDocument> {
     if (wailsActive) {
       try {
@@ -260,8 +392,8 @@ export const bridge = {
     return {
       id: `tab-untitled-${Date.now()}-${n}`,
       title,
-      path: `~/docs/downright/${title}`,
-      dirty: true,
+      path: '',
+      dirty: false,
       content: [
         '---',
         `title: "Untitled Draft ${n}"`,
@@ -292,9 +424,22 @@ export const bridge = {
     };
   },
 
-  async saveDocument(id: string, content: string): Promise<SaveResult> {
+  async saveDocument(id: string, content: string): Promise<SaveResult | null> {
     if (wailsActive) {
-      return await callGo<SaveResult>('SaveDocument', id, content);
+      return await callGo<SaveResult | null>('SaveDocument', id, content);
+    }
+    return {
+      id,
+      path: '',
+      title: '',
+      dirty: false,
+      savedAt: new Date().toISOString()
+    };
+  },
+
+  async saveExistingDocument(id: string): Promise<SaveResult | null> {
+    if (wailsActive) {
+      return await callGo<SaveResult | null>('SaveExistingDocument', id);
     }
     return {
       id,
@@ -316,6 +461,30 @@ export const bridge = {
       dirty: false,
       savedAt: new Date().toISOString()
     };
+  },
+
+  async discardDirtyDocuments(): Promise<void> {
+    if (wailsActive) {
+      await callGo<void>('DiscardDirtyDocuments');
+    }
+  },
+
+  async closeCurrentWindow(windowName = currentWindowName): Promise<void> {
+    if (wailsActive) {
+      await callGo<void>('CloseCurrentWindow', windowName);
+    }
+  },
+
+  async confirmCloseWindow(windowName = currentWindowName): Promise<void> {
+    if (wailsActive) {
+      await callGo<void>('ConfirmCloseWindow', windowName);
+    }
+  },
+
+  async confirmQuit(): Promise<void> {
+    if (wailsActive) {
+      await callGo<void>('ConfirmQuit');
+    }
   },
 
   async closeDocument(id: string): Promise<void> {
@@ -464,6 +633,27 @@ export const bridge = {
         unsubs.push(
           Events.On('downright:menu-action', (ev) => {
             if (ev?.data) handlers.onMenuAction?.(ev.data as MenuActionType);
+          })
+        );
+      }
+      if (handlers.onConfirmClose) {
+        unsubs.push(
+          Events.On('downright:confirm-close', (ev) => {
+            const req = ev?.data as CloseConfirmRequest | undefined;
+            if (!req) return;
+            if (req.windowName && currentWindowName && req.windowName !== currentWindowName) {
+              return;
+            }
+            handlers.onConfirmClose?.(req);
+          })
+        );
+      }
+      if (handlers.onRecentFiles) {
+        unsubs.push(
+          Events.On('downright:recent-files', (ev) => {
+            if (Array.isArray(ev?.data)) {
+              handlers.onRecentFiles?.(ev.data as RecentFile[]);
+            }
           })
         );
       }

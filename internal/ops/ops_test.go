@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -267,5 +268,166 @@ func TestZeroOutboundNetworkOnUntrustedMarkdown(t *testing.T) {
 	}
 	if got := serverHits.Load(); got != 0 {
 		t.Fatalf("expected 0 hits on remote server, got %d", got)
+	}
+}
+
+func TestDirtyDocumentsAndDiscardDirtyDocuments(t *testing.T) {
+	svc, root := newIsolatedService(t)
+
+	cleanPath := filepath.Join(root, "clean.md")
+	if err := os.WriteFile(cleanPath, []byte("# Clean\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cleanView, err := svc.OpenFile(cleanPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirtyView, err := svc.CreateUntitled()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if svc.HasDirtyDocuments() {
+		t.Fatal("expected HasDirtyDocuments=false before edits")
+	}
+
+	if _, err := svc.UpdateDocument(dirtyView.Document.ID, "# Unsaved Draft\n"); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.HasDirtyDocuments() {
+		t.Fatal("expected HasDirtyDocuments=true after edit")
+	}
+	dirtyDocs := svc.DirtyDocuments()
+	if len(dirtyDocs) != 1 || dirtyDocs[0].ID != dirtyView.Document.ID {
+		t.Fatalf("DirtyDocuments = %+v, want [%s]", dirtyDocs, dirtyView.Document.ID)
+	}
+
+	if err := svc.FlushAllSwaps(); err != nil {
+		t.Fatalf("FlushAllSwaps failed: %v", err)
+	}
+	swapFile := filepath.Join(root, "recovery", dirtyView.Document.ID+".swap.json")
+	if _, err := os.Stat(swapFile); err != nil {
+		t.Fatalf("expected swap file %q after FlushAllSwaps: %v", swapFile, err)
+	}
+
+	if err := svc.DiscardDirtyDocuments(); err != nil {
+		t.Fatalf("DiscardDirtyDocuments failed: %v", err)
+	}
+	if svc.HasDirtyDocuments() {
+		t.Fatal("expected HasDirtyDocuments=false after DiscardDirtyDocuments")
+	}
+	if _, err := os.Stat(swapFile); !os.IsNotExist(err) {
+		t.Fatalf("expected swap file removed after DiscardDirtyDocuments, stat err=%v", err)
+	}
+	if docs := svc.Bootstrap().Documents; len(docs) != 1 || docs[0].ID != cleanView.Document.ID {
+		t.Fatalf("expected clean document %q to remain open, got %+v", cleanView.Document.ID, docs)
+	}
+}
+
+func TestRecentFilesLifecycle(t *testing.T) {
+	root := t.TempDir()
+	if canonical, err := filepath.EvalSymlinks(root); err == nil {
+		root = canonical
+	}
+	cfgPath := filepath.Join(root, "config.toml")
+	svc, err := NewService(ServiceOptions{
+		ConfigPath:  cfgPath,
+		ThemesDir:   filepath.Join(root, "themes"),
+		RecoveryDir: filepath.Join(root, "recovery"),
+		SkipRestart: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var callbackCount atomic.Int32
+	svc.SetOnRecentChanged(func(_ []config.RecentFile) {
+		callbackCount.Add(1)
+	})
+
+	// Open 12 files on disk; only the last 10 should remain in MRU order.
+	paths := make([]string, 0, 12)
+	for i := 1; i <= 12; i++ {
+		p := filepath.Join(root, fmt.Sprintf("doc-%02d.md", i))
+		if err := os.WriteFile(p, []byte(fmt.Sprintf("# Doc %d\n", i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, p)
+		if _, err := svc.OpenFile(p); err != nil {
+			t.Fatalf("OpenFile(%q) failed: %v", p, err)
+		}
+	}
+
+	// Non-disk docs must NOT pollute recent history.
+	if _, err := svc.OpenStdin("piped.md", "# Stdin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreateUntitled(); err != nil {
+		t.Fatal(err)
+	}
+
+	// SaveDocumentAs creates a new on-disk doc and records it at index 0.
+	unt, err := svc.CreateUntitled()
+	if err != nil {
+		t.Fatal(err)
+	}
+	savedAsPath := filepath.Join(root, "saved-draft.md")
+	if _, err := svc.SaveDocumentAs(unt.Document.ID, savedAsPath); err != nil {
+		t.Fatalf("SaveDocumentAs failed: %v", err)
+	}
+
+	recent := svc.RecentFiles()
+	if len(recent) != config.MaxRecentFiles {
+		t.Fatalf("len(RecentFiles) = %d, want %d", len(recent), config.MaxRecentFiles)
+	}
+	if recent[0].Path != savedAsPath {
+		t.Fatalf("recent[0] = %q, want %q", recent[0].Path, savedAsPath)
+	}
+	// doc-01..doc-03 were evicted once 12 files + saved-draft.md were recorded; doc-04 is oldest retained.
+	if recent[len(recent)-1].Path != paths[3] {
+		t.Fatalf("oldest retained recent = %q, want %q", recent[len(recent)-1].Path, paths[3])
+	}
+
+	// Re-opening an older file bumps it to index 0 without duplicating.
+	if _, err := svc.OpenFile(paths[5]); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.RecentFiles(); got[0].Path != paths[5] || len(got) != config.MaxRecentFiles {
+		t.Fatalf("re-open did not promote %q to index 0 cleanly: %+v", paths[5], got)
+	}
+
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Restart a new Service pointing at same config dir -> recent history must persist in Bootstrap.
+	svc2, err := NewService(ServiceOptions{
+		ConfigPath:  cfgPath,
+		ThemesDir:   filepath.Join(root, "themes"),
+		RecoveryDir: filepath.Join(root, "recovery"),
+		SkipRestart: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc2.Close() }()
+
+	boot := svc2.Bootstrap()
+	if len(boot.RecentFiles) != config.MaxRecentFiles || boot.RecentFiles[0].Path != paths[5] {
+		t.Fatalf("persisted Bootstrap.RecentFiles mismatch: %+v", boot.RecentFiles)
+	}
+
+	afterRemove, err := svc2.RemoveRecentFile(paths[5])
+	if err != nil || len(afterRemove) != config.MaxRecentFiles-1 {
+		t.Fatalf("RemoveRecentFile failed: len=%d err=%v", len(afterRemove), err)
+	}
+	if err := svc2.ClearRecentFiles(); err != nil {
+		t.Fatalf("ClearRecentFiles failed: %v", err)
+	}
+	if remaining := svc2.RecentFiles(); len(remaining) != 0 {
+		t.Fatalf("expected 0 recent files after ClearRecentFiles, got %+v", remaining)
+	}
+	if callbackCount.Load() == 0 {
+		t.Fatal("expected OnRecentChanged callbacks to fire")
 	}
 }

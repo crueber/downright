@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/crueber/downright/internal/assoc"
 	"github.com/crueber/downright/internal/config"
@@ -25,6 +26,7 @@ import (
 // OS-standard user directories under os.UserConfigDir()/downright.
 type ServiceOptions struct {
 	ConfigPath       string
+	RecentPath       string
 	ThemesDir        string
 	RecoveryDir      string
 	UpdateRepo       string
@@ -36,17 +38,19 @@ type ServiceOptions struct {
 	SkipRestart      bool
 	OnExternalChange func(docID string)
 	OnThemesChanged  func()
+	OnRecentChanged  func(files []config.RecentFile)
 	OnQuit           func()
 }
 
 // BootstrapState captures the initial application state returned by Bootstrap.
 type BootstrapState struct {
-	Config      config.Config   `json:"config"`
-	Themes      []theme.Theme   `json:"themes"`
-	ActiveTheme theme.Theme     `json:"activeTheme"`
-	Documents   []*doc.Document `json:"documents"`
-	Assoc       assoc.Status    `json:"assoc"`
-	Version     string          `json:"version"`
+	Config      config.Config       `json:"config"`
+	RecentFiles []config.RecentFile `json:"recentFiles"`
+	Themes      []theme.Theme       `json:"themes"`
+	ActiveTheme theme.Theme         `json:"activeTheme"`
+	Documents   []*doc.Document     `json:"documents"`
+	Assoc       assoc.Status        `json:"assoc"`
+	Version     string              `json:"version"`
 }
 
 // DocumentView pairs a Document snapshot with its rendered Markdown output.
@@ -69,14 +73,18 @@ type UpdateResult struct {
 // Service coordinates Downright's config, themes, documents, Markdown engine,
 // file associations, and self-updater behind a single concurrency-safe API.
 type Service struct {
-	mu          sync.RWMutex
-	cfgPath     string
-	cfg         config.Config
-	themes      *theme.Manager
-	docs        *doc.Manager
-	updater     *updater.Client
-	blocks      map[string][]markdown.Block
-	watchCancel context.CancelFunc
+	mu              sync.RWMutex
+	recentSaveMu    sync.Mutex
+	cfgPath         string
+	recentPath      string
+	cfg             config.Config
+	recent          []config.RecentFile
+	onRecentChanged func(files []config.RecentFile)
+	themes          *theme.Manager
+	docs            *doc.Manager
+	updater         *updater.Client
+	blocks          map[string][]markdown.Block
+	watchCancel     context.CancelFunc
 }
 
 // NewService initializes all subsystems using opts.
@@ -109,6 +117,14 @@ func NewService(opts ServiceOptions) (*Service, error) {
 	if recoveryDir == "" {
 		recoveryDir = filepath.Join(filepath.Dir(cfgPath), "recovery")
 	}
+	recentPath := strings.TrimSpace(opts.RecentPath)
+	if recentPath == "" {
+		recentPath = filepath.Join(filepath.Dir(cfgPath), "recent.json")
+	}
+	recent, _ := config.LoadRecent(recentPath)
+	if recent == nil {
+		recent = []config.RecentFile{}
+	}
 	docMgr := doc.NewManager(recoveryDir, opts.OnExternalChange)
 
 	updClient, err := updater.NewClient(updater.Options{
@@ -133,13 +149,16 @@ func NewService(opts ServiceOptions) (*Service, error) {
 	}
 
 	return &Service{
-		cfgPath:     cfgPath,
-		cfg:         cfg,
-		themes:      themeMgr,
-		docs:        docMgr,
-		updater:     updClient,
-		blocks:      make(map[string][]markdown.Block),
-		watchCancel: watchCancel,
+		cfgPath:         cfgPath,
+		recentPath:      recentPath,
+		cfg:             cfg,
+		recent:          recent,
+		onRecentChanged: opts.OnRecentChanged,
+		themes:          themeMgr,
+		docs:            docMgr,
+		updater:         updClient,
+		blocks:          make(map[string][]markdown.Block),
+		watchCancel:     watchCancel,
 	}, nil
 }
 
@@ -147,11 +166,13 @@ func NewService(opts ServiceOptions) (*Service, error) {
 func (s *Service) Bootstrap() BootstrapState {
 	s.mu.RLock()
 	cfg := s.cfg
+	recent := append([]config.RecentFile(nil), s.recent...)
 	s.mu.RUnlock()
 
 	active := s.resolveTheme(cfg.Theme)
 	return BootstrapState{
 		Config:      cfg,
+		RecentFiles: recent,
 		Themes:      s.themes.List(),
 		ActiveTheme: active,
 		Documents:   s.docs.List(),
@@ -166,6 +187,7 @@ func (s *Service) OpenFile(path string) (DocumentView, error) {
 	if err != nil {
 		return DocumentView{}, err
 	}
+	s.recordRecent(d.Path)
 	return s.renderAndCacheDoc(d), nil
 }
 
@@ -225,7 +247,12 @@ func (s *Service) SaveDocument(docID string) (*doc.Document, error) {
 
 // SaveDocumentAs atomically writes the document to newPath.
 func (s *Service) SaveDocumentAs(docID, newPath string) (*doc.Document, error) {
-	return s.docs.SaveAs(docID, newPath)
+	d, err := s.docs.SaveAs(docID, newPath)
+	if err != nil {
+		return nil, err
+	}
+	s.recordRecent(d.Path)
+	return d, nil
 }
 
 // ReloadDocument reloads a document from disk and refreshes its cached render.
@@ -246,6 +273,33 @@ func (s *Service) CloseDocument(docID string) error {
 	delete(s.blocks, docID)
 	s.mu.Unlock()
 	return nil
+}
+
+// DirtyDocuments returns defensive copies of all open documents with unsaved edits.
+func (s *Service) DirtyDocuments() []*doc.Document {
+	return s.docs.DirtyDocuments()
+}
+
+// HasDirtyDocuments reports whether any open document has unsaved edits.
+func (s *Service) HasDirtyDocuments() bool {
+	return s.docs.HasDirty()
+}
+
+// FlushAllSwaps immediately persists pending crash-recovery swap files for dirty documents.
+func (s *Service) FlushAllSwaps() error {
+	return s.docs.FlushAllSwaps()
+}
+
+// DiscardDirtyDocuments closes all currently dirty open documents and removes their swap files.
+func (s *Service) DiscardDirtyDocuments() error {
+	dirty := s.docs.DirtyDocuments()
+	var firstErr error
+	for _, d := range dirty {
+		if err := s.CloseDocument(d.ID); err != nil && !errors.Is(err, doc.ErrNotFound) && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 // RenderMarkdown is a stateless helper that renders content using current config options.
@@ -296,6 +350,90 @@ func (s *Service) UpdateConfig(cfg config.Config) (config.Config, error) {
 	s.cfg = clamped
 	s.mu.Unlock()
 	return clamped, nil
+}
+
+// RecentFiles returns a defensive copy of up to the last 10 opened file records in MRU order.
+func (s *Service) RecentFiles() []config.RecentFile {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]config.RecentFile, len(s.recent))
+	copy(out, s.recent)
+	return out
+}
+
+// SetOnRecentChanged registers a callback invoked whenever the recent files list updates.
+func (s *Service) SetOnRecentChanged(fn func(files []config.RecentFile)) {
+	s.mu.Lock()
+	s.onRecentChanged = fn
+	s.mu.Unlock()
+}
+
+// RemoveRecentFile deletes path from recent history and persists the updated list.
+func (s *Service) RemoveRecentFile(path string) ([]config.RecentFile, error) {
+	s.mu.Lock()
+	s.recent = config.RemoveRecent(s.recent, path)
+	snap := make([]config.RecentFile, len(s.recent))
+	copy(snap, s.recent)
+	rpath := s.recentPath
+	cb := s.onRecentChanged
+	s.mu.Unlock()
+
+	if rpath != "" {
+		s.recentSaveMu.Lock()
+		err := config.SaveRecent(rpath, snap)
+		s.recentSaveMu.Unlock()
+		if err != nil {
+			return snap, err
+		}
+	}
+	if cb != nil {
+		cb(append([]config.RecentFile(nil), snap...))
+	}
+	return snap, nil
+}
+
+// ClearRecentFiles empties the persisted recent files history.
+func (s *Service) ClearRecentFiles() error {
+	s.mu.Lock()
+	s.recent = []config.RecentFile{}
+	rpath := s.recentPath
+	cb := s.onRecentChanged
+	s.mu.Unlock()
+
+	if rpath != "" {
+		s.recentSaveMu.Lock()
+		err := config.SaveRecent(rpath, []config.RecentFile{})
+		s.recentSaveMu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	if cb != nil {
+		cb([]config.RecentFile{})
+	}
+	return nil
+}
+
+func (s *Service) recordRecent(filePath string) {
+	if strings.TrimSpace(filePath) == "" {
+		return
+	}
+	s.mu.Lock()
+	s.recent = config.AddRecent(s.recent, filePath, time.Now())
+	snap := make([]config.RecentFile, len(s.recent))
+	copy(snap, s.recent)
+	rpath := s.recentPath
+	cb := s.onRecentChanged
+	s.mu.Unlock()
+
+	if rpath != "" {
+		s.recentSaveMu.Lock()
+		_ = config.SaveRecent(rpath, snap)
+		s.recentSaveMu.Unlock()
+	}
+	if cb != nil {
+		cb(append([]config.RecentFile(nil), snap...))
+	}
 }
 
 // ListThemes returns all built-in and user themes.

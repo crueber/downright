@@ -2,9 +2,12 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -13,6 +16,7 @@ import (
 
 	"github.com/crueber/downright/assets/brand"
 	"github.com/crueber/downright/frontend"
+	"github.com/crueber/downright/internal/config"
 	"github.com/crueber/downright/internal/ops"
 )
 
@@ -22,6 +26,55 @@ type LaunchOptions struct {
 	StdinTitle   string
 	StdinContent string
 	HasStdin     bool
+}
+
+type closeCoordinator struct {
+	allowQuit        atomic.Bool
+	windowAllowClose sync.Map // windowName string -> *atomic.Bool
+}
+
+func (c *closeCoordinator) registerWindow(name string) {
+	if name == "" {
+		return
+	}
+	c.windowAllowClose.Store(name, &atomic.Bool{})
+}
+
+func (c *closeCoordinator) allowWindow(name string) {
+	if name == "" {
+		return
+	}
+	if v, ok := c.windowAllowClose.Load(name); ok {
+		v.(*atomic.Bool).Store(true)
+		return
+	}
+	flag := &atomic.Bool{}
+	flag.Store(true)
+	c.windowAllowClose.Store(name, flag)
+}
+
+func (c *closeCoordinator) shouldAllowWindowClose(name string, windowCount int, hasDirty bool) bool {
+	if c.allowQuit.Load() {
+		c.windowAllowClose.Delete(name)
+		return true
+	}
+	if v, ok := c.windowAllowClose.Load(name); ok && v.(*atomic.Bool).Load() {
+		c.windowAllowClose.Delete(name)
+		return true
+	}
+	if windowCount > 1 || !hasDirty {
+		c.windowAllowClose.Delete(name)
+		return true
+	}
+	return false
+}
+
+func (c *closeCoordinator) allowAppQuit() {
+	c.allowQuit.Store(true)
+}
+
+func (c *closeCoordinator) shouldAllowQuit(hasDirty bool) bool {
+	return c.allowQuit.Load() || !hasDirty
 }
 
 // RunGUI starts the Wails v3 desktop application over svc.
@@ -41,21 +94,71 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 
 	appSvc := NewAppService(svc)
 	var winSeq atomic.Int64
+	guard := &closeCoordinator{}
 
 	var app *application.App
+	resolveTargetWindow := func(windowName string, preferred application.Window) application.Window {
+		if preferred != nil {
+			return preferred
+		}
+		if app == nil {
+			return nil
+		}
+		if windowName != "" {
+			if w, ok := app.Window.GetByName(windowName); ok && w != nil {
+				return w
+			}
+		}
+		if w := app.Window.Current(); w != nil {
+			return w
+		}
+		if all := app.Window.GetAll(); len(all) > 0 {
+			return all[0]
+		}
+		return nil
+	}
+
+	promptCloseInWindow := func(scope string, preferred application.Window) {
+		target := resolveTargetWindow("", preferred)
+		if target == nil {
+			return
+		}
+		req := CloseConfirmRequest{
+			Scope:      scope,
+			WindowName: target.Name(),
+			DirtyDocs:  BuildDirtySummaries(svc),
+		}
+		// Never block AppKit/GTK/Win32 closing or termination hooks waiting on WebView round-trips.
+		go func() {
+			target.Show()
+			target.Focus()
+			app.Event.Emit("downright:confirm-close", req)
+		}()
+	}
+
 	openNewWindow := func() {
 		if app == nil {
 			return
 		}
 		n := winSeq.Add(1)
+		winName := fmt.Sprintf("downright-win-%d", n)
+		guard.registerWindow(winName)
 		win := app.Window.NewWithOptions(application.WebviewWindowOptions{
-			Name:             fmt.Sprintf("downright-win-%d", n),
+			Name:             winName,
 			Title:            "Downright",
 			Width:            1240,
 			Height:           820,
 			MinWidth:         480,
 			MinHeight:        480,
 			BackgroundColour: application.NewRGB(250, 248, 244),
+		})
+		win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+			windowCount := len(app.Window.GetAll())
+			if guard.shouldAllowWindowClose(winName, windowCount, svc.HasDirtyDocuments()) {
+				return
+			}
+			e.Cancel()
+			promptCloseInWindow("window", win)
 		})
 		win.Show()
 	}
@@ -76,6 +179,17 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
+		},
+		ShouldQuit: func() bool {
+			if guard.shouldAllowQuit(svc.HasDirtyDocuments()) {
+				return true
+			}
+			if len(app.Window.GetAll()) == 0 {
+				_ = svc.FlushAllSwaps()
+				return true
+			}
+			promptCloseInWindow("app", nil)
+			return false
 		},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: "us.crueber.downright",
@@ -108,9 +222,67 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 		},
 	})
 
-	appSvc.bindApp(app, openNewWindow)
-	svc.SetOnQuit(app.Quit)
-	app.Menu.Set(buildApplicationMenu(app, openNewWindow))
+	appSvc.bindApp(app, lifecycleCallbacks{
+		openWindow: openNewWindow,
+		closeWindow: func(windowName string) {
+			if target := resolveTargetWindow(windowName, nil); target != nil {
+				go target.Close()
+			}
+		},
+		confirmCloseWindow: func(windowName string) {
+			if target := resolveTargetWindow(windowName, nil); target != nil {
+				guard.allowWindow(target.Name())
+				go target.Close()
+			}
+		},
+		confirmQuit: func() {
+			guard.allowAppQuit()
+			go app.Quit()
+		},
+	})
+	svc.SetOnQuit(func() {
+		guard.allowAppQuit()
+		app.Quit()
+	})
+	openRecentFromMenu := func(filePath string) {
+		view, err := svc.OpenFile(filePath)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				_, _ = svc.RemoveRecentFile(filePath)
+			}
+			return
+		}
+		if view.Document == nil {
+			return
+		}
+		if w := resolveTargetWindow("", nil); w != nil {
+			w.Show()
+			w.Focus()
+		} else {
+			openNewWindow()
+		}
+		app.Event.Emit("downright:open-file", appSvc.toTab(view.Document, view.Render))
+	}
+	clearRecentFromMenu := func() {
+		_ = svc.ClearRecentFiles()
+	}
+
+	mainMenu, recentMenu := buildApplicationMenu(app, openNewWindow)
+	populateRecentMenu(recentMenu, svc.RecentFiles(), openRecentFromMenu, clearRecentFromMenu)
+	app.Menu.Set(mainMenu)
+
+	svc.SetOnRecentChanged(func(files []config.RecentFile) {
+		populateRecentMenu(recentMenu, files, openRecentFromMenu, clearRecentFromMenu)
+		mainMenu.Update()
+		app.Event.Emit("downright:recent-files", files)
+	})
+
+	// Reopen a window when the user clicks the macOS Dock icon with all windows closed.
+	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(_ *application.ApplicationEvent) {
+		if len(app.Window.GetAll()) == 0 {
+			openNewWindow()
+		}
+	})
 
 	// Handle macOS / OS Finder file-open events
 	app.Event.OnApplicationEvent(events.Common.ApplicationOpenedWithFile, func(ev *application.ApplicationEvent) {
@@ -143,7 +315,7 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 	return app.Run()
 }
 
-func buildApplicationMenu(app *application.App, openNewWindow func()) *application.Menu {
+func buildApplicationMenu(app *application.App, openNewWindow func()) (mainMenu *application.Menu, recentMenu *application.Menu) {
 	menu := application.NewMenu()
 
 	appMenu := menu.AddSubmenu("Downright")
@@ -165,6 +337,7 @@ func buildApplicationMenu(app *application.App, openNewWindow func()) *applicati
 	fileMenu.Add("Open...").SetAccelerator("CmdOrCtrl+O").OnClick(func(_ *application.Context) {
 		app.Event.Emit("downright:menu-action", "open")
 	})
+	recentMenu = fileMenu.AddSubmenu("Open Recent")
 	fileMenu.AddSeparator()
 	fileMenu.Add("Save").SetAccelerator("CmdOrCtrl+S").OnClick(func(_ *application.Context) {
 		app.Event.Emit("downright:menu-action", "save")
@@ -220,5 +393,61 @@ func buildApplicationMenu(app *application.App, openNewWindow func()) *applicati
 	windowMenu.AddRole(application.Minimise)
 	windowMenu.AddRole(application.Zoom)
 
-	return menu
+	return menu, recentMenu
+}
+
+func formatRecentMenuLabels(files []config.RecentFile) []string {
+	titleCounts := make(map[string]int, len(files))
+	titles := make([]string, len(files))
+	for i, f := range files {
+		title := strings.TrimSpace(f.Title)
+		if title == "" {
+			title = filepath.Base(f.Path)
+		}
+		titles[i] = title
+		titleCounts[title]++
+	}
+	labels := make([]string, len(files))
+	for i, f := range files {
+		title := titles[i]
+		if titleCounts[title] > 1 {
+			parent := filepath.Base(filepath.Dir(f.Path))
+			if parent != "" && parent != "." && parent != string(filepath.Separator) {
+				labels[i] = fmt.Sprintf("%s — %s", title, parent)
+				continue
+			}
+		}
+		labels[i] = title
+	}
+	return labels
+}
+
+func populateRecentMenu(recentMenu *application.Menu, files []config.RecentFile, onOpen func(path string), onClear func()) {
+	if recentMenu == nil {
+		return
+	}
+	recentMenu.Clear()
+	if len(files) == 0 {
+		recentMenu.Add("No Recent Files").SetEnabled(false)
+		return
+	}
+	limit := len(files)
+	if limit > config.MaxRecentFiles {
+		limit = config.MaxRecentFiles
+	}
+	labels := formatRecentMenuLabels(files[:limit])
+	for i := 0; i < limit; i++ {
+		targetPath := files[i].Path
+		recentMenu.Add(labels[i]).OnClick(func(_ *application.Context) {
+			if onOpen != nil {
+				onOpen(targetPath)
+			}
+		})
+	}
+	recentMenu.AddSeparator()
+	recentMenu.Add("Clear Recent").OnClick(func(_ *application.Context) {
+		if onClear != nil {
+			onClear()
+		}
+	})
 }

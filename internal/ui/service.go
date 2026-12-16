@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -60,21 +61,45 @@ type SaveResult struct {
 	SavedAt string `json:"savedAt"`
 }
 
+// DirtyDocSummary describes an unsaved open document for close/quit confirmation.
+type DirtyDocSummary struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Path       string `json:"path"`
+	IsUntitled bool   `json:"isUntitled"`
+}
+
+// CloseConfirmRequest is emitted to the frontend when window close or app quit
+// is intercepted with unsaved edits.
+type CloseConfirmRequest struct {
+	Scope      string            `json:"scope"` // "window" | "app"
+	WindowName string            `json:"windowName"`
+	DirtyDocs  []DirtyDocSummary `json:"dirtyDocs"`
+}
+
 // InitialState mirrors frontend/src/lib/types.ts BootstrapState.
 type InitialState struct {
-	Tabs       []TabDocument `json:"tabs"`
-	ActiveTab  string        `json:"activeTabId,omitempty"`
-	Config     config.Config `json:"config"`
-	Themes     []theme.Theme `json:"themes"`
-	FileAssoc  assoc.Status  `json:"fileAssoc"`
-	AppVersion string        `json:"appVersion"`
+	Tabs        []TabDocument       `json:"tabs"`
+	ActiveTab   string              `json:"activeTabId,omitempty"`
+	Config      config.Config       `json:"config"`
+	RecentFiles []config.RecentFile `json:"recentFiles"`
+	Themes      []theme.Theme       `json:"themes"`
+	FileAssoc   assoc.Status        `json:"fileAssoc"`
+	AppVersion  string              `json:"appVersion"`
+}
+
+type lifecycleCallbacks struct {
+	openWindow         func()
+	closeWindow        func(windowName string)
+	confirmCloseWindow func(windowName string)
+	confirmQuit        func()
 }
 
 // AppService exposes Downright's operation layer to the Wails v3 frontend.
 type AppService struct {
-	svc        *ops.Service
-	app        *application.App
-	openWindow func()
+	svc       *ops.Service
+	app       *application.App
+	callbacks lifecycleCallbacks
 }
 
 // NewAppService constructs an AppService backed by svc.
@@ -82,9 +107,9 @@ func NewAppService(svc *ops.Service) *AppService {
 	return &AppService{svc: svc}
 }
 
-func (s *AppService) bindApp(app *application.App, openWindow func()) {
+func (s *AppService) bindApp(app *application.App, callbacks lifecycleCallbacks) {
 	s.app = app
-	s.openWindow = openWindow
+	s.callbacks = callbacks
 }
 
 func (s *AppService) toTab(d *doc.Document, render markdown.RenderResult) TabDocument {
@@ -117,12 +142,13 @@ func (s *AppService) GetInitialState() InitialState {
 		activeID = tabs[0].ID
 	}
 	return InitialState{
-		Tabs:       tabs,
-		ActiveTab:  activeID,
-		Config:     boot.Config,
-		Themes:     boot.Themes,
-		FileAssoc:  boot.Assoc,
-		AppVersion: boot.Version,
+		Tabs:        tabs,
+		ActiveTab:   activeID,
+		Config:      boot.Config,
+		RecentFiles: boot.RecentFiles,
+		Themes:      boot.Themes,
+		FileAssoc:   boot.Assoc,
+		AppVersion:  boot.Version,
 	}
 }
 
@@ -244,6 +270,35 @@ func (s *AppService) OpenFileDialog() (*TabDocument, error) {
 	return &tab, nil
 }
 
+// GetRecentFiles returns up to the last 10 recently opened files in MRU order.
+func (s *AppService) GetRecentFiles() []config.RecentFile {
+	return s.svc.RecentFiles()
+}
+
+// OpenRecentFile opens path from recent history, removing it if the file no longer exists on disk.
+func (s *AppService) OpenRecentFile(path string) (*TabDocument, error) {
+	view, err := s.svc.OpenFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			_, _ = s.svc.RemoveRecentFile(path)
+			return nil, fmt.Errorf("file %q no longer exists on disk; removed from Recent Files", filepath.Base(path))
+		}
+		return nil, err
+	}
+	tab := s.toTab(view.Document, view.Render)
+	return &tab, nil
+}
+
+// RemoveRecentFile deletes path from recent file history.
+func (s *AppService) RemoveRecentFile(path string) ([]config.RecentFile, error) {
+	return s.svc.RemoveRecentFile(path)
+}
+
+// ClearRecentFiles clears all remembered recent files.
+func (s *AppService) ClearRecentFiles() error {
+	return s.svc.ClearRecentFiles()
+}
+
 // NewDocument creates a new untitled draft tab.
 func (s *AppService) NewDocument() (TabDocument, error) {
 	view, err := s.svc.CreateUntitled()
@@ -262,38 +317,98 @@ func (s *AppService) GetStressDocument() (TabDocument, error) {
 	return s.toTab(view.Document, view.Render), nil
 }
 
-// SaveDocument updates content and saves atomically (prompting SaveAs if untitled).
-func (s *AppService) SaveDocument(id, content string) (*SaveResult, error) {
-	if _, err := s.svc.UpdateDocument(id, content); err != nil {
-		return nil, err
-	}
-	saved, err := s.svc.SaveDocument(id)
-	if err != nil {
-		if strings.Contains(err.Error(), "no backing path") {
-			return s.SaveDocumentAs(id, content)
-		}
-		return nil, err
-	}
+func toSaveResult(saved *doc.Document) *SaveResult {
 	return &SaveResult{
 		ID:      saved.ID,
 		Path:    saved.Path,
 		Title:   saved.Title,
 		Dirty:   saved.Dirty,
 		SavedAt: time.Now().Format(time.RFC3339),
-	}, nil
+	}
+}
+
+func isNoPathError(err error) bool {
+	return errors.Is(err, doc.ErrNoPath) || (err != nil && strings.Contains(err.Error(), "no backing path"))
+}
+
+// BuildDirtySummaries returns summaries for all currently dirty documents in open order.
+func BuildDirtySummaries(svc *ops.Service) []DirtyDocSummary {
+	dirty := svc.DirtyDocuments()
+	out := make([]DirtyDocSummary, 0, len(dirty))
+	for _, d := range dirty {
+		out = append(out, DirtyDocSummary{
+			ID:         d.ID,
+			Title:      d.Title,
+			Path:       d.Path,
+			IsUntitled: d.IsUntitled || d.Path == "",
+		})
+	}
+	return out
+}
+
+// SaveDocument updates content and saves atomically (prompting SaveAs if untitled).
+func (s *AppService) SaveDocument(id, content string) (*SaveResult, error) {
+	upd, err := s.svc.UpdateDocument(id, content)
+	if err != nil {
+		return nil, err
+	}
+	saved, err := s.svc.SaveDocument(id)
+	if err != nil {
+		if isNoPathError(err) {
+			defaultName := "untitled.md"
+			if upd.Document != nil && strings.TrimSpace(upd.Document.Title) != "" {
+				defaultName = upd.Document.Title
+			}
+			return s.saveAsWithDefaultName(id, defaultName)
+		}
+		return nil, err
+	}
+	return toSaveResult(saved), nil
 }
 
 // SaveDocumentAs prompts for a destination path and atomically saves the document.
 func (s *AppService) SaveDocumentAs(id, content string) (*SaveResult, error) {
-	if _, err := s.svc.UpdateDocument(id, content); err != nil {
+	upd, err := s.svc.UpdateDocument(id, content)
+	if err != nil {
 		return nil, err
 	}
+	defaultName := "untitled.md"
+	if upd.Document != nil && strings.TrimSpace(upd.Document.Title) != "" {
+		defaultName = upd.Document.Title
+	}
+	return s.saveAsWithDefaultName(id, defaultName)
+}
+
+// SaveExistingDocument saves an already-updated backend document without overwriting its content
+// (prompting SaveAs if the document has no backing path). Returns (nil, nil) if SaveAs is cancelled.
+func (s *AppService) SaveExistingDocument(id string) (*SaveResult, error) {
+	saved, err := s.svc.SaveDocument(id)
+	if err != nil {
+		if isNoPathError(err) {
+			defaultName := "untitled.md"
+			for _, d := range s.svc.DirtyDocuments() {
+				if d.ID == id && strings.TrimSpace(d.Title) != "" {
+					defaultName = d.Title
+					break
+				}
+			}
+			return s.saveAsWithDefaultName(id, defaultName)
+		}
+		return nil, err
+	}
+	return toSaveResult(saved), nil
+}
+
+func (s *AppService) saveAsWithDefaultName(id, defaultFilename string) (*SaveResult, error) {
 	if s.app == nil {
 		return nil, fmt.Errorf("ui: application not initialized")
 	}
+	if strings.TrimSpace(defaultFilename) == "" {
+		defaultFilename = "untitled.md"
+	}
 	dlg := s.app.Dialog.SaveFile().
 		SetMessage("Save Markdown File").
-		SetFilename("untitled.md").
+		SetFilename(defaultFilename).
 		AddFilter("Markdown", "*.md;*.markdown")
 	if win := s.app.Window.Current(); win != nil {
 		dlg.AttachToWindow(win)
@@ -306,13 +421,38 @@ func (s *AppService) SaveDocumentAs(id, content string) (*SaveResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &SaveResult{
-		ID:      saved.ID,
-		Path:    saved.Path,
-		Title:   saved.Title,
-		Dirty:   saved.Dirty,
-		SavedAt: time.Now().Format(time.RFC3339),
-	}, nil
+	return toSaveResult(saved), nil
+}
+
+// GetDirtyDocuments returns summaries of all open documents with unsaved edits.
+func (s *AppService) GetDirtyDocuments() []DirtyDocSummary {
+	return BuildDirtySummaries(s.svc)
+}
+
+// DiscardDirtyDocuments closes all unsaved dirty documents and deletes their swap files.
+func (s *AppService) DiscardDirtyDocuments() error {
+	return s.svc.DiscardDirtyDocuments()
+}
+
+// CloseCurrentWindow closes the requesting window (still subject to the close guard hook).
+func (s *AppService) CloseCurrentWindow(windowName string) {
+	if s.callbacks.closeWindow != nil {
+		s.callbacks.closeWindow(windowName)
+	}
+}
+
+// ConfirmCloseWindow bypasses the unsaved-changes guard for windowName and closes it.
+func (s *AppService) ConfirmCloseWindow(windowName string) {
+	if s.callbacks.confirmCloseWindow != nil {
+		s.callbacks.confirmCloseWindow(windowName)
+	}
+}
+
+// ConfirmQuit bypasses the unsaved-changes quit guard and terminates the application.
+func (s *AppService) ConfirmQuit() {
+	if s.callbacks.confirmQuit != nil {
+		s.callbacks.confirmQuit()
+	}
 }
 
 // CloseDocument closes an open document buffer and cleans up swap state.
@@ -422,8 +562,8 @@ func (s *AppService) OpenExternalURL(rawURL string) error {
 
 // NewWindow opens an additional Downright window.
 func (s *AppService) NewWindow() {
-	if s.openWindow != nil {
-		s.openWindow()
+	if s.callbacks.openWindow != nil {
+		s.callbacks.openWindow()
 	}
 }
 

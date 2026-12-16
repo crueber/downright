@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-16
+
+### Added
+- **Unsaved-changes confirmation:** Prompt to **Save** / **Save All**, **Discard Changes**, or **Cancel** before closing dirty tabs (`×` or `Cmd/Ctrl+W`), closing the last window with unsaved edits, or quitting the app (`Cmd/Ctrl+Q` / Quit), preserving untitled drafts cleanly if **Save As** is cancelled.
+- **Last 10 recent files:** Persist up to 10 recently opened/saved-as Markdown paths in `recent.json` under the user config directory and surface them in both the native **File → Open Recent** submenu (with duplicate-filename disambiguation) and the top-bar **Recent** popover (`Cmd/Ctrl+Shift+O`).
+
+### Fixed
+- **Debounced crash-recovery swap persistence:** Moved `.swap.json` writes off the synchronous live-typing path into a background per-document writer (`2 s` idle debounce / `5 s` `maxWait`) serialized against `Save`, `SaveAs`, `Reload`, `Close`, and `CloseAll`.
+
 ## [0.1.3] - 2026-12-16
 
 ### Fixed

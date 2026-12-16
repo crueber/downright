@@ -346,6 +346,10 @@
   export function dropTabState(id: string): void {
     tabStates.delete(id);
   }
+
+  export function flushPending(): void {
+    flushPendingChange();
+  }
 </script>
 
 <section class="editor-pane" id="editor-pane" aria-label="Markdown editor" style={flexStyle}>
