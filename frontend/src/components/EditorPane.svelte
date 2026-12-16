@@ -215,6 +215,24 @@
     tabStates.clear();
   });
 
+  export function resetScrollTop(): void {
+    if (scrollRafId !== null) {
+      cancelAnimationFrame(scrollRafId);
+      scrollRafId = null;
+    }
+    if (!view) return;
+    suppressScrollUntilRaf++;
+    view.scrollDOM.scrollTop = 0;
+    requestAnimationFrame(() => {
+      if (view) {
+        view.scrollDOM.scrollTop = 0;
+      }
+      requestAnimationFrame(() => {
+        suppressScrollUntilRaf = Math.max(0, suppressScrollUntilRaf - 1);
+      });
+    });
+  }
+
   // React to tab switch or external reload
   $effect(() => {
     const nextTabId = tabId;
@@ -223,28 +241,47 @@
 
     if (nextTabId !== currentTabId) {
       clearPendingChange();
+      if (scrollRafId !== null) {
+        cancelAnimationFrame(scrollRafId);
+        scrollRafId = null;
+      }
+      suppressScrollUntilRaf++;
+      view.scrollDOM.scrollTop = 0;
+
       if (currentTabId) {
         tabStates.set(currentTabId, view.state);
       }
       currentTabId = nextTabId;
       const saved = tabStates.get(nextTabId);
+      let isFreshState = false;
       if (saved && saved.doc.toString() === nextContent) {
         view.setState(saved);
       } else {
         const fresh = createState(nextContent);
         tabStates.set(nextTabId, fresh);
         view.setState(fresh);
+        isFreshState = true;
       }
       // Ensure dynamic compartments match current settings
       view.dispatch({
+        selection: isFreshState ? { anchor: 0 } : undefined,
         effects: [
           lineNumbersComp.reconfigure(lineNumbers ? cmLineNumbers() : []),
           lineWrapComp.reconfigure(lineWrap ? EditorView.lineWrapping : []),
-          languageComp.reconfigure(languageExtensions(kind))
+          languageComp.reconfigure(languageExtensions(kind)),
+          ...(isFreshState ? [EditorView.scrollIntoView(0, { y: 'start' })] : [])
         ]
       });
       lastDispatchedContent = nextContent;
       view.scrollDOM.scrollTop = 0;
+      requestAnimationFrame(() => {
+        if (view) {
+          view.scrollDOM.scrollTop = 0;
+        }
+        requestAnimationFrame(() => {
+          suppressScrollUntilRaf = Math.max(0, suppressScrollUntilRaf - 1);
+        });
+      });
       return;
     }
 

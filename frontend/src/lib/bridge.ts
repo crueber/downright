@@ -642,6 +642,14 @@ export const bridge = {
     exportStandaloneHtmlFallback(tab.title, renderedHtml, settings);
   },
 
+  async printDocument(): Promise<void> {
+    if (wailsActive) {
+      await Window.Print();
+      return;
+    }
+    window.print();
+  },
+
   async registerFileAssociations(): Promise<FileAssocStatus> {
     if (wailsActive) {
       const raw = await callGo<Record<string, unknown>>('RegisterFileAssociations');

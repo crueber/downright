@@ -5,10 +5,12 @@
     open: boolean;
     items: TocItem[];
     activeId: string;
+    width?: number;
+    resizing?: boolean;
     onJump: (item: TocItem) => void;
   }
 
-  let { open, items, activeId, onJump }: Props = $props();
+  let { open, items, activeId, width = 248, resizing = false, onJump }: Props = $props();
 
   let listEl: HTMLDivElement | undefined = $state();
   let barTop = $state(0);
@@ -34,7 +36,14 @@
   });
 </script>
 
-<aside class="toc-rail" class:is-collapsed={!open} id="toc-rail" aria-label="Document outline">
+<aside
+  class="toc-rail"
+  class:is-collapsed={!open}
+  class:is-resizing={resizing}
+  id="toc-rail"
+  aria-label="Document outline"
+  style={open ? `width: ${width}px; min-width: ${width}px;` : ''}
+>
   <div class="toc-header">
     <span>Outline</span>
     <span id="toc-count">{items.length}</span>

@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-16
+
+### Fixed
+- **Standalone HTML export naming:** Default the **Export Standalone HTML** Save dialog filename and starting directory to match the open document's filename (`<name>.html`) instead of hardcoded `document.html`, without marking clean buffers dirty (`internal/ops`, `internal/ui`).
+- **Native printing & dark/plain-text print stylesheets:** Wired the **Print** button, **File → Print…**, and `Cmd/Ctrl+P` to Wails `Window.Print()` (`NSPrintOperation` on macOS and native webview print on Linux/Windows), forced black-on-white print color tokens regardless of active theme, and enabled multi-page printing in Plain Text editor mode.
+- **Top-of-document scroll reset on tab switch:** Reset both preview and CodeMirror scrollbars to line 1 (`scrollTop = 0`) with rAF + cross-pane scroll-sync guards whenever opening a new file or switching tabs so deep scroll positions never bleed across documents.
+- **TOC heading indentation & resizable outline sidebar:** Added distinct visual indentation across heading levels `H1`–`H4` with shared deepest indentation for `H5`/`H6`, plus a draggable (`#toc-sash`), keyboard-accessible, double-click-resettable outline sidebar resizer persisted across sessions (`180 px`–`520 px`, responsively clamped on narrow windows).
+
 ## [0.2.1] - 2026-12-16
 
 ### Added

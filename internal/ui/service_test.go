@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -322,5 +323,63 @@ func TestApplicationMenuAndTabKeyBindings(t *testing.T) {
 
 	if len(emitted) != 2 || emitted[0] != "next-tab" || emitted[1] != "prev-tab" {
 		t.Fatalf("unexpected emitted tab actions: %+v", emitted)
+	}
+}
+
+func TestDefaultExportHTMLFilename(t *testing.T) {
+	cases := []struct {
+		path  string
+		title string
+		want  string
+	}{
+		{path: "/Users/alice/Rolemaster 2nd - Sea Law.md", title: "Rolemaster 2nd - Sea Law.md", want: "Rolemaster 2nd - Sea Law.html"},
+		{path: "/tmp/spec.markdown", title: "spec.markdown", want: "spec.html"},
+		{path: "/tmp/notes.v2.md", title: "notes.v2.md", want: "notes.v2.html"},
+		{path: "/tmp/Release 1.2", title: "Release 1.2", want: "Release 1.2.html"},
+		{path: "/tmp/README", title: "README", want: "README.html"},
+		{path: "", title: "Draft Notes.md", want: "Draft Notes.html"},
+		{path: "", title: "Topic/Subtopic", want: "Topic-Subtopic.html"},
+		{path: "", title: "", want: "document.html"},
+	}
+	for _, tc := range cases {
+		if got := defaultExportHTMLFilename(tc.path, tc.title); got != tc.want {
+			t.Fatalf("defaultExportHTMLFilename(%q, %q) = %q, want %q", tc.path, tc.title, got, tc.want)
+		}
+	}
+}
+
+func TestAppServiceExportHTMLDoesNotDirtyCleanDocument(t *testing.T) {
+	appSvc, svc, root := newTestAppService(t)
+	mdPath := filepath.Join(root, "Rolemaster 2nd - Sea Law.md")
+	src := "# Sea Law\n\nNaval charts and tides.\n"
+	if err := os.WriteFile(mdPath, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	view, err := svc.OpenFile(mdPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := appSvc.ExportHTML(view.Document.ID, src, config.Default())
+	if err != nil {
+		t.Fatalf("ExportHTML failed: %v", err)
+	}
+	if !strings.Contains(out, "<title>Rolemaster 2nd - Sea Law.md</title>") {
+		t.Fatalf("expected document title in exported HTML, got: %.200s", out)
+	}
+	if dirty := appSvc.GetDirtyDocuments(); len(dirty) != 0 {
+		t.Fatalf("ExportHTML dirtied a clean document: %+v", dirty)
+	}
+
+	// Exporting unsaved live edits keeps the document's title too
+	outUnsaved, err := appSvc.ExportHTML(view.Document.ID, "# Updated Draft\n", config.Default())
+	if err != nil {
+		t.Fatalf("ExportHTML (unsaved content) failed: %v", err)
+	}
+	if !strings.Contains(outUnsaved, "<title>Rolemaster 2nd - Sea Law.md</title>") || !strings.Contains(outUnsaved, "Updated Draft") {
+		t.Fatalf("expected updated draft HTML with preserved title, got: %.240s", outUnsaved)
+	}
+	if dirty := appSvc.GetDirtyDocuments(); len(dirty) != 0 {
+		t.Fatalf("ExportHTML mutated dirty state unexpectedly: %+v", dirty)
 	}
 }

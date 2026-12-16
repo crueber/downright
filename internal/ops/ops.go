@@ -209,6 +209,11 @@ func (s *Service) LoadStressDocument() (DocumentView, error) {
 	return s.renderAndCacheDoc(d), nil
 }
 
+// GetDocument returns a snapshot of an open document by ID without mutating dirty state.
+func (s *Service) GetDocument(docID string) (*doc.Document, bool) {
+	return s.docs.Get(docID)
+}
+
 // UpdateDocument updates a document's content, re-renders Markdown (or updates stats for plain text),
 // and computes minimal block patches against the previously cached render.
 func (s *Service) UpdateDocument(docID, content string) (UpdateResult, error) {

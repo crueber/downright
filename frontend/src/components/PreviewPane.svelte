@@ -285,6 +285,26 @@
     });
   }
 
+  export function resetScrollTop(): void {
+    if (scrollRafId !== null) {
+      cancelAnimationFrame(scrollRafId);
+      scrollRafId = null;
+    }
+    lastActiveHeadingId = '';
+    suppressScrollUntilRaf++;
+    if (paneEl) {
+      paneEl.scrollTop = 0;
+    }
+    requestAnimationFrame(() => {
+      if (paneEl) {
+        paneEl.scrollTop = 0;
+      }
+      requestAnimationFrame(() => {
+        suppressScrollUntilRaf = Math.max(0, suppressScrollUntilRaf - 1);
+      });
+    });
+  }
+
   function flushScrollMetrics(notifyParent: boolean): void {
     if (!paneEl || !proseEl) return;
     const paneTop = paneEl.getBoundingClientRect().top;
@@ -318,6 +338,13 @@
     }
   }
 
+  // Immediately reset scroll position whenever active tab changes
+  $effect(() => {
+    const nextTab = tabId;
+    if (!paneEl || !nextTab || nextTab === lastRenderedTabId) return;
+    resetScrollTop();
+  });
+
   // Imperatively patch DOM when renderResult or tabId changes
   $effect(() => {
     const currentTab = tabId;
@@ -329,19 +356,16 @@
     lastRenderedTabId = currentTab;
     lastRenderObj = result;
 
+    if (isTabSwitch) {
+      resetScrollTop();
+    }
+
     const needsCacheRefresh = applyDomPatches(result, isTabSwitch);
     if (needsCacheRefresh) {
       refreshDomCaches();
     }
-    if (isTabSwitch) {
-      lastActiveHeadingId = '';
-      if (paneEl && paneEl.scrollTop > 0) {
-        suppressScrollUntilRaf++;
-        paneEl.scrollTop = 0;
-        requestAnimationFrame(() => {
-          suppressScrollUntilRaf = Math.max(0, suppressScrollUntilRaf - 1);
-        });
-      }
+    if (isTabSwitch && paneEl) {
+      paneEl.scrollTop = 0;
     }
     flushScrollMetrics(false);
     void hydrateExtensions(false);

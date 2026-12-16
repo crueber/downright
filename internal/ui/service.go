@@ -560,13 +560,50 @@ func (s *AppService) GetTheme(themeID string) (*theme.Theme, error) {
 	return &t, nil
 }
 
+func defaultExportHTMLFilename(docPath, docTitle string) string {
+	var rawName string
+	if p := strings.TrimSpace(docPath); p != "" {
+		rawName = filepath.Base(p)
+	} else {
+		rawName = strings.TrimSpace(docTitle)
+		rawName = strings.ReplaceAll(rawName, "/", "-")
+		rawName = strings.ReplaceAll(rawName, "\\", "-")
+	}
+	rawName = strings.TrimSpace(rawName)
+	if rawName == "" || rawName == "." || rawName == ".." {
+		return "document.html"
+	}
+
+	ext := strings.ToLower(filepath.Ext(rawName))
+	switch ext {
+	case ".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".mdwn", ".txt", ".text", ".log", ".html", ".htm":
+		if stem := strings.TrimSuffix(rawName, filepath.Ext(rawName)); stem != "" {
+			rawName = stem
+		}
+	}
+	return rawName + ".html"
+}
+
 // ExportHTML exports the active document as a standalone offline HTML file via SaveFileDialog.
 func (s *AppService) ExportHTML(id, content string, settings config.Config) (string, error) {
-	if _, err := s.svc.UpdateDocument(id, content); err != nil {
-		// Fall back to direct render below if document was in-memory only
+	var docPath, docTitle string
+	var matchedDiskDoc bool
+	if d, ok := s.svc.GetDocument(id); ok && d != nil {
+		docPath = d.Path
+		docTitle = d.Title
+		matchedDiskDoc = (content == "" || d.Content == content)
 	}
-	htmlOut, err := s.svc.ExportHTML(id)
-	if err != nil {
+
+	var htmlOut string
+	var err error
+	if matchedDiskDoc {
+		htmlOut, err = s.svc.ExportHTML(id)
+	}
+	if !matchedDiskDoc || err != nil {
+		exportTitle := strings.TrimSpace(docTitle)
+		if exportTitle == "" {
+			exportTitle = "Downright Export"
+		}
 		res := markdown.Render(content, markdown.Options{
 			DocID:        id,
 			Frontmatter:  settings.Frontmatter,
@@ -577,7 +614,7 @@ func (s *AppService) ExportHTML(id, content string, settings config.Config) (str
 			RemoteImages: settings.RemoteImages,
 		})
 		t, _ := s.svc.GetTheme(settings.Theme)
-		htmlOut = markdown.ExportHTML("Downright Export", res, t.Tokens, settings.ProseFont, settings.ViewerWidth, settings.ViewerMaxWidth)
+		htmlOut = markdown.ExportHTML(exportTitle, res, t.Tokens, settings.ProseFont, settings.ViewerWidth, settings.ViewerMaxWidth)
 	}
 
 	if s.app == nil {
@@ -585,8 +622,13 @@ func (s *AppService) ExportHTML(id, content string, settings config.Config) (str
 	}
 	dlg := s.app.Dialog.SaveFile().
 		SetMessage("Export Standalone HTML").
-		SetFilename("document.html").
+		SetFilename(defaultExportHTMLFilename(docPath, docTitle)).
 		AddFilter("HTML Document", "*.html")
+	if docPath != "" {
+		if dir := filepath.Dir(docPath); dir != "" && dir != "." {
+			dlg.SetDirectory(dir)
+		}
+	}
 	if win := s.app.Window.Current(); win != nil {
 		dlg.AttachToWindow(win)
 	}

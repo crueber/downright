@@ -854,7 +854,11 @@ export function exportStandaloneHtmlFallback(
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${(title || 'document').replace(/\.md$/i, '')}.html`;
+    const cleanStem = (title || 'document')
+      .trim()
+      .replace(/[\\/]/g, '-')
+      .replace(/\.(?:md|markdown|mdown|mkd|mkdn|mdwn|txt|text|log|html?)$/i, '') || 'document';
+    a.download = `${cleanStem}.html`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

@@ -33,8 +33,10 @@ jobs:
           if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
           $SUDO apt-get update
           $SUDO apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config nsis genisoimage zip curl tar
-          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.2
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          curl -fsSL -o /tmp/nfpm.tar.gz https://github.com/goreleaser/nfpm/releases/download/v2.41.2/nfpm_2.41.2_Linux_x86_64.tar.gz
+          echo "e763ba82cc844c0084b66a386ccaff801b3e655a5bb20d222c3329880ff2e958  /tmp/nfpm.tar.gz" | sha256sum -c -
+          $SUDO tar -xz -C /usr/local/bin -f /tmp/nfpm.tar.gz nfpm
+          rm -f /tmp/nfpm.tar.gz
           curl -fsSL https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz \
             | $SUDO tar -xz --strip-components=1 -C /usr/local/bin apple-codesign-0.29.0-x86_64-unknown-linux-musl/rcodesign
       - name: Install frontend dependencies

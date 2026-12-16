@@ -80,19 +80,51 @@
   let browserDragDepth = $state(0);
   let isBrowserDragOver = $state(false);
 
+  const TOC_WIDTH_STORAGE_KEY = 'downright.ui.tocWidth';
+  const DEFAULT_TOC_WIDTH = 248;
+  const MIN_TOC_WIDTH = 180;
+  const MAX_TOC_WIDTH = 520;
+
+  function loadSavedTocWidth(): number {
+    if (typeof localStorage === 'undefined') return DEFAULT_TOC_WIDTH;
+    try {
+      const raw = Number(localStorage.getItem(TOC_WIDTH_STORAGE_KEY));
+      if (Number.isFinite(raw) && raw >= MIN_TOC_WIDTH && raw <= MAX_TOC_WIDTH) {
+        return Math.round(raw);
+      }
+    } catch {
+      // Ignore storage failures
+    }
+    return DEFAULT_TOC_WIDTH;
+  }
+
+  function saveTocWidth(width: number): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem(TOC_WIDTH_STORAGE_KEY, String(Math.round(width)));
+    } catch {
+      // Ignore storage failures
+    }
+  }
+
   let splitRatio = $state(0.48);
   let sashDragging = $state(false);
+  let tocWidth = $state(loadSavedTocWidth());
+  let tocSashDragging = $state(false);
+  let workspaceWidth = $state(1240);
   let readProgressPct = $state(0);
   let activeHeadingId = $state('');
 
+  let workspaceEl: HTMLDivElement | undefined = $state();
   let stageEl: HTMLElement | undefined = $state();
   let editorComp: EditorPane | undefined = $state();
   let previewComp: PreviewPane | undefined = $state();
   let findBarComp: FindBar | undefined = $state();
 
-  // Scroll sync lock
+  // Scroll sync lock & tab-switch bleed guard
   let syncLockOwner: 'editor' | 'preview' | null = null;
   let syncLockUntil = 0;
+  let tabSwitchGuardUntil = 0;
 
   // Single-flight coalescing render queue so incremental patches never arrive out of order
   let renderInFlight = false;
@@ -270,9 +302,21 @@
     }
   });
 
+  function clampTocWidth(raw: number, containerW = workspaceEl?.clientWidth || workspaceWidth || 1240): number {
+    const maxAllowed = Math.min(MAX_TOC_WIDTH, Math.max(MIN_TOC_WIDTH, Math.floor(containerW * 0.45)));
+    return Math.round(Math.max(MIN_TOC_WIDTH, Math.min(maxAllowed, raw)));
+  }
+
+  const effectiveTocWidth = $derived(clampTocWidth(tocWidth, workspaceWidth));
+
   function selectTab(id: string): void {
     activeTabId = id;
+    tabSwitchGuardUntil = Date.now() + 260;
+    syncLockOwner = null;
+    syncLockUntil = 0;
     readProgressPct = 0;
+    previewComp?.resetScrollTop();
+    editorComp?.resetScrollTop();
     const tab = tabs.find((t) => t.id === id);
     if (!tab) return;
     if (tab.kind === 'plaintext') {
@@ -661,6 +705,7 @@
     topLineFloat: number;
     totalLines: number;
   }): void {
+    if (Date.now() < tabSwitchGuardUntil) return;
     if (effectiveMode === 'editor') {
       readProgressPct = info.maxScroll > 0 ? Math.min(100, (info.scrollTop / info.maxScroll) * 100) : 0;
       const toc = activeToc;
@@ -696,6 +741,7 @@
     maxScroll: number;
     topLine: number;
   }): void {
+    if (Date.now() < tabSwitchGuardUntil) return;
     if (effectiveMode !== 'editor') {
       readProgressPct = info.maxScroll > 0 ? Math.min(100, (info.scrollTop / info.maxScroll) * 100) : 0;
     }
@@ -776,6 +822,10 @@
     if (!tab) return;
     const html = activeRender?.html ?? '';
     await bridge.exportHtml(tab, html, settings);
+  }
+
+  function handlePrint(): void {
+    void bridge.printDocument();
   }
 
   async function handleReloadActive(): Promise<void> {
@@ -871,7 +921,7 @@
         if (!isPlainText) void handleExportHtml();
         break;
       case 'print':
-        window.print();
+        handlePrint();
         break;
       case 'settings':
         settingsOpen = !settingsOpen;
@@ -879,14 +929,27 @@
     }
   }
 
-  // Split sash dragging
+  // Split sash & TOC rail dragging
   function startSashDrag(ev: MouseEvent): void {
     ev.preventDefault();
     sashDragging = true;
     document.body.style.cursor = 'col-resize';
   }
 
+  function startTocSashDrag(ev: MouseEvent): void {
+    ev.preventDefault();
+    tocSashDragging = true;
+    document.body.style.cursor = 'col-resize';
+  }
+
   function handleWindowMouseMove(ev: MouseEvent): void {
+    if (tocSashDragging && workspaceEl) {
+      const rect = workspaceEl.getBoundingClientRect();
+      if (rect.width > 0) {
+        tocWidth = clampTocWidth(ev.clientX - rect.left, rect.width);
+      }
+      return;
+    }
     if (!sashDragging || !stageEl) return;
     const rect = stageEl.getBoundingClientRect();
     if (rect.width <= 0) return;
@@ -895,6 +958,13 @@
   }
 
   function handleWindowMouseUp(): void {
+    if (tocSashDragging) {
+      tocSashDragging = false;
+      document.body.style.cursor = '';
+      saveTocWidth(tocWidth);
+      requestAnimationFrame(() => editorComp?.requestMeasure());
+      return;
+    }
     if (!sashDragging) return;
     sashDragging = false;
     document.body.style.cursor = '';
@@ -908,6 +978,29 @@
       ev.preventDefault();
       splitRatio = Math.min(0.76, splitRatio + 0.03);
     }
+  }
+
+  function handleTocSashKeydown(ev: KeyboardEvent): void {
+    if (ev.key === 'ArrowLeft') {
+      ev.preventDefault();
+      tocWidth = clampTocWidth(effectiveTocWidth - 16);
+      saveTocWidth(tocWidth);
+      requestAnimationFrame(() => editorComp?.requestMeasure());
+    } else if (ev.key === 'ArrowRight') {
+      ev.preventDefault();
+      tocWidth = clampTocWidth(effectiveTocWidth + 16);
+      saveTocWidth(tocWidth);
+      requestAnimationFrame(() => editorComp?.requestMeasure());
+    } else if (ev.key === 'Home') {
+      ev.preventDefault();
+      resetTocWidth();
+    }
+  }
+
+  function resetTocWidth(): void {
+    tocWidth = clampTocWidth(DEFAULT_TOC_WIDTH);
+    saveTocWidth(tocWidth);
+    requestAnimationFrame(() => editorComp?.requestMeasure());
   }
 
   function handleGlobalKeydown(ev: KeyboardEvent): void {
@@ -984,6 +1077,11 @@
       if (ev.key.toLowerCase() === 'n') {
         ev.preventDefault();
         void createNewTab();
+        return;
+      }
+      if (ev.key.toLowerCase() === 'p') {
+        ev.preventDefault();
+        handlePrint();
         return;
       }
       if (!isWails && ev.key.toLowerCase() === 'w') {
@@ -1205,7 +1303,7 @@
     onExportHtml={() => {
       if (!isPlainText) void handleExportHtml();
     }}
-    onPrint={() => window.print()}
+    onPrint={handlePrint}
     onOpenSettings={() => (settingsOpen = true)}
   />
 
@@ -1252,15 +1350,43 @@
     }}
   />
 
-  <div class="workspace">
+  <div bind:this={workspaceEl} bind:clientWidth={workspaceWidth} class="workspace">
     <TocRail
       open={tocOpen && !isPlainText}
       items={activeToc}
       activeId={activeHeadingId}
+      width={effectiveTocWidth}
+      resizing={tocSashDragging}
       onJump={handleJumpToHeading}
     />
 
-    <main bind:this={stageEl} class="stage" id="stage" data-mode={effectiveMode}>
+    {#if tocOpen && !isPlainText}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div
+        class="toc-sash"
+        class:is-dragging={tocSashDragging}
+        id="toc-sash"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize document outline"
+        aria-valuemin={MIN_TOC_WIDTH}
+        aria-valuemax={MAX_TOC_WIDTH}
+        aria-valuenow={effectiveTocWidth}
+        tabindex="0"
+        onmousedown={startTocSashDrag}
+        onkeydown={handleTocSashKeydown}
+        ondblclick={resetTocWidth}
+      ></div>
+    {/if}
+
+    <main
+      bind:this={stageEl}
+      class="stage"
+      id="stage"
+      data-mode={effectiveMode}
+      data-plaintext={isPlainText ? 'true' : 'false'}
+    >
       <FindBar
         bind:this={findBarComp}
         open={findOpen}
