@@ -83,10 +83,20 @@ func (c *closeCoordinator) shouldAllowQuit(hasDirty bool) bool {
 func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 	hasDesignatedDoc := opts.HasStdin
 	for _, p := range opts.Files {
-		if strings.TrimSpace(p) != "" {
-			hasDesignatedDoc = true
-			_, _ = svc.OpenFile(p)
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			continue
 		}
+		hasDesignatedDoc = true
+		if info, err := os.Stat(trimmed); err == nil && info.IsDir() {
+			if tree, err := svc.OpenFolder(trimmed); err == nil {
+				if firstFile := ops.PickInitialFolderFile(tree); firstFile != "" {
+					_, _ = svc.OpenFolderFile(firstFile)
+				}
+			}
+			continue
+		}
+		_, _ = svc.OpenFile(trimmed)
 	}
 	if opts.HasStdin {
 		title := opts.StdinTitle
@@ -181,9 +191,12 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 			if len(dropped) == 0 {
 				return
 			}
-			opened, rejected, notice := handleDroppedFiles(svc, appSvc, dropped)
+			opened, openedFolder, rejected, notice := handleDroppedPaths(svc, appSvc, dropped)
 			win.Show()
 			win.Focus()
+			if openedFolder != nil {
+				app.Event.Emit("downright:open-folder", openedFolder)
+			}
 			for _, tab := range opened {
 				app.Event.Emit("downright:open-file", tab)
 			}
@@ -255,6 +268,12 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 					resolved := arg
 					if !filepath.IsAbs(resolved) && data.WorkingDir != "" {
 						resolved = filepath.Join(data.WorkingDir, resolved)
+					}
+					if info, statErr := os.Stat(resolved); statErr == nil && info.IsDir() {
+						if tree, err := svc.OpenFolder(resolved); err == nil {
+							app.Event.Emit("downright:open-folder", &tree)
+							continue
+						}
 					}
 					if view, err := svc.OpenFile(resolved); err == nil && view.Document != nil {
 						app.Event.Emit("downright:open-file", appSvc.toTab(view.Document, view.Render))
@@ -350,6 +369,18 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 			return
 		}
 		appSvc.SetSkipDefaultRecent(true)
+		if info, statErr := os.Stat(filePath); statErr == nil && info.IsDir() {
+			if tree, err := svc.OpenFolder(filePath); err == nil {
+				if w := resolveTargetWindow("", nil); w != nil {
+					w.Show()
+					w.Focus()
+				} else {
+					openNewWindow()
+				}
+				app.Event.Emit("downright:open-folder", &tree)
+			}
+			return
+		}
 		if view, err := svc.OpenFile(filePath); err == nil && view.Document != nil {
 			app.Event.Emit("downright:open-file", appSvc.toTab(view.Document, view.Render))
 		} else if errors.Is(err, doc.ErrUnsupportedFileType) {
@@ -399,6 +430,12 @@ func buildApplicationMenu(app *application.App, openNewWindow func()) (mainMenu 
 	appMenu.AddSeparator()
 	appMenu.AddRole(application.Quit)
 
+	emitMenuAction := func(action string) {
+		if app != nil {
+			app.Event.Emit("downright:menu-action", action)
+		}
+	}
+
 	fileMenu := menu.AddSubmenu("File")
 	fileMenu.Add("New Tab").SetAccelerator("CmdOrCtrl+N").OnClick(func(_ *application.Context) {
 		app.Event.Emit("downright:menu-action", "new")
@@ -409,6 +446,7 @@ func buildApplicationMenu(app *application.App, openNewWindow func()) (mainMenu 
 	fileMenu.Add("Open...").SetAccelerator("CmdOrCtrl+O").OnClick(func(_ *application.Context) {
 		app.Event.Emit("downright:menu-action", "open")
 	})
+	addFileFolderMenuItems(fileMenu, emitMenuAction)
 	recentMenu = fileMenu.AddSubmenu("Open Recent")
 	fileMenu.AddSeparator()
 	fileMenu.Add("Save").SetAccelerator("CmdOrCtrl+S").OnClick(func(_ *application.Context) {
@@ -441,12 +479,6 @@ func buildApplicationMenu(app *application.App, openNewWindow func()) (mainMenu 
 		app.Event.Emit("downright:menu-action", "find")
 	})
 
-	emitMenuAction := func(action string) {
-		if app != nil {
-			app.Event.Emit("downright:menu-action", action)
-		}
-	}
-
 	viewMenu := menu.AddSubmenu("View")
 	viewMenu.Add("Read Mode").SetAccelerator("CmdOrCtrl+1").OnClick(func(_ *application.Context) {
 		app.Event.Emit("downright:menu-action", "mode-viewer")
@@ -458,6 +490,7 @@ func buildApplicationMenu(app *application.App, openNewWindow func()) (mainMenu 
 		app.Event.Emit("downright:menu-action", "mode-editor")
 	})
 	viewMenu.AddSeparator()
+	addViewFolderMenuItem(viewMenu, emitMenuAction)
 	viewMenu.Add("Toggle Outline").SetAccelerator("CmdOrCtrl+\\").OnClick(func(_ *application.Context) {
 		app.Event.Emit("downright:menu-action", "toggle-toc")
 	})
@@ -478,6 +511,33 @@ func buildApplicationMenu(app *application.App, openNewWindow func()) (mainMenu 
 	addHelpMenuItems(helpMenu, emitMenuAction)
 
 	return menu, recentMenu
+}
+
+func addFileFolderMenuItems(fileMenu *application.Menu, emit func(action string)) {
+	if fileMenu == nil {
+		return
+	}
+	fileMenu.Add("Open Folder...").SetAccelerator("CmdOrCtrl+Alt+O").OnClick(func(_ *application.Context) {
+		if emit != nil {
+			emit("open-folder")
+		}
+	})
+	fileMenu.Add("Close Folder").OnClick(func(_ *application.Context) {
+		if emit != nil {
+			emit("close-folder")
+		}
+	})
+}
+
+func addViewFolderMenuItem(viewMenu *application.Menu, emit func(action string)) {
+	if viewMenu == nil {
+		return
+	}
+	viewMenu.Add("Toggle Folder Sidebar").SetAccelerator("CmdOrCtrl+B").OnClick(func(_ *application.Context) {
+		if emit != nil {
+			emit("toggle-folder")
+		}
+	})
 }
 
 func addViewFocusMenuItem(viewMenu *application.Menu, emit func(action string)) {

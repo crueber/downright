@@ -61,6 +61,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { label: 'New Tab', keys: ['Mod', 'N'] },
       { label: 'New Window', keys: ['Mod', 'Shift', 'N'] },
       { label: 'Open File', keys: ['Mod', 'O'] },
+      { label: 'Open Folder', keys: ['Mod', 'Alt', 'O'] },
       { label: 'Recent Files', keys: ['Mod', 'Shift', 'O'] },
       { label: 'Save', keys: ['Mod', 'S'] },
       { label: 'Save As', keys: ['Mod', 'Shift', 'S'] },
@@ -77,6 +78,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { label: 'Read Mode', keys: ['Mod', '1'] },
       { label: 'Split Mode', keys: ['Mod', '2'] },
       { label: 'Write Mode', keys: ['Mod', '3'] },
+      { label: 'Toggle Folder Sidebar', keys: ['Mod', 'B'] },
       { label: 'Toggle Outline', keys: ['Mod', '\\'] },
       { label: 'Toggle Fluid / Static Width', keys: ['Alt', 'W'] },
       { label: 'Settings', keys: ['Mod', ','] },
@@ -98,7 +100,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { label: 'Redo', keys: ['Mod', 'Shift', 'Z'] },
       { label: 'Indent / Outdent', keys: ['Tab'], altKeys: ['Shift', 'Tab'] },
       { label: 'Resize Focused Sash', keys: ['Left'], altKeys: ['Right'] },
-      { label: 'Reset Outline Width', keys: ['Home'], note: 'when outline sash is focused' }
+      { label: 'Reset Sidebar Width', keys: ['Home'], note: 'when folder or outline sash is focused' }
     ]
   }
 ];

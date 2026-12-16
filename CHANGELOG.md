@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-16
+
+### Added
+- **Folder workspace sidebar & single-buffer project switching:** Open any folder (`File → Open Folder…` `Cmd/Ctrl+Alt+O`, top-bar `Folder…`, CLI `downright <dir>`, or drag-and-drop directory) to display a resizable, theme-matched far-left project sidebar (`FolderRail`, `Cmd/Ctrl+B`) to the left of the Outline rail, with canonical root containment (`internal/ops/folder.go`), single-buffer switching without top-bar tab clutter, and switch-away unsaved-changes confirmation (`Save` / `Discard Changes` / `Cancel`).
+- **Auto-Save Edits setting:** Added opt-in `autoSave` preference (**Settings → Editor & Typography → Auto-Save Edits**) with a `30 s` idle debounce for disk-backed edits and immediate automatic saving when switching away from an open file or closing/quitting.
+- **Static GitHub Pages FAQ:** Added a 7-question native `<details>` FAQ accordion (`#faq`) with navigation/footer links, sticky-header scroll offset, and a matching `Read the FAQ` button on `404.html` styled across all 4 themes on `site/`.
+
 ## [0.2.4] - 2026-12-16
 
 ### Added

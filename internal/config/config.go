@@ -56,6 +56,7 @@ type Config struct {
 	LineWrap         bool   `toml:"lineWrap" json:"lineWrap"`                 // true
 	FontScale        int    `toml:"fontScale" json:"fontScale"`               // 85..130 (default 100)
 	AutoCheckUpdates bool   `toml:"autoCheckUpdates" json:"autoCheckUpdates"` // true
+	AutoSave         bool   `toml:"autoSave" json:"autoSave"`                 // false (debounced 30s + save on switch)
 }
 
 // Default returns a Config populated with Downright's safe default values.
@@ -79,6 +80,7 @@ func Default() Config {
 		LineWrap:         true,
 		FontScale:        DefaultFontScale,
 		AutoCheckUpdates: true,
+		AutoSave:         false,
 	}
 }
 

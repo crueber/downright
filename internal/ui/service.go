@@ -91,6 +91,7 @@ type CloseConfirmRequest struct {
 type InitialState struct {
 	Tabs        []TabDocument       `json:"tabs"`
 	ActiveTab   string              `json:"activeTabId,omitempty"`
+	Folder      *ops.FolderTree     `json:"folder,omitempty"`
 	Config      config.Config       `json:"config"`
 	RecentFiles []config.RecentFile `json:"recentFiles"`
 	Themes      []theme.Theme       `json:"themes"`
@@ -149,6 +150,11 @@ func (s *AppService) toTab(d *doc.Document, render markdown.RenderResult) TabDoc
 // GetInitialState hydrates the frontend on startup.
 func (s *AppService) GetInitialState() InitialState {
 	boot := s.svc.Bootstrap()
+	var activeFolder *ops.FolderTree
+	if tree, ok := s.svc.ActiveFolder(); ok {
+		treeCopy := tree
+		activeFolder = &treeCopy
+	}
 	tabs := make([]TabDocument, 0, len(boot.Documents))
 	for _, d := range boot.Documents {
 		var r markdown.RenderResult
@@ -159,14 +165,16 @@ func (s *AppService) GetInitialState() InitialState {
 		}
 		tabs = append(tabs, s.toTab(d, r))
 	}
-	if len(tabs) == 0 && !s.skipDefaultRecent.Load() {
-		if view, ok := s.svc.OpenMostRecentMarkdown(); ok && view.Document != nil {
-			tabs = append(tabs, s.toTab(view.Document, view.Render))
+	if activeFolder == nil {
+		if len(tabs) == 0 && !s.skipDefaultRecent.Load() {
+			if view, ok := s.svc.OpenMostRecentMarkdown(); ok && view.Document != nil {
+				tabs = append(tabs, s.toTab(view.Document, view.Render))
+			}
 		}
-	}
-	if len(tabs) == 0 {
-		if view, err := s.svc.OpenStdin("Welcome.md", welcomeMarkdown); err == nil && view.Document != nil {
-			tabs = append(tabs, s.toTab(view.Document, view.Render))
+		if len(tabs) == 0 {
+			if view, err := s.svc.OpenStdin("Welcome.md", welcomeMarkdown); err == nil && view.Document != nil {
+				tabs = append(tabs, s.toTab(view.Document, view.Render))
+			}
 		}
 	}
 	activeID := ""
@@ -176,6 +184,7 @@ func (s *AppService) GetInitialState() InitialState {
 	return InitialState{
 		Tabs:        tabs,
 		ActiveTab:   activeID,
+		Folder:      activeFolder,
 		Config:      boot.Config,
 		RecentFiles: boot.RecentFiles,
 		Themes:      boot.Themes,
@@ -312,6 +321,66 @@ func (s *AppService) OpenFileDialog() (*TabDocument, error) {
 	return &tab, nil
 }
 
+// PickFolderDialog opens a native OS directory picker without mutating active folder state.
+func (s *AppService) PickFolderDialog() (string, error) {
+	if s.app == nil {
+		return "", nil
+	}
+	dlg := s.app.Dialog.OpenFile().
+		SetTitle("Open Folder").
+		CanChooseDirectories(true).
+		CanChooseFiles(false)
+	if win := s.app.Window.Current(); win != nil {
+		dlg.AttachToWindow(win)
+	}
+	return dlg.PromptForSingleSelection()
+}
+
+// OpenFolderDialog opens a native OS directory picker and activates the selected folder workspace.
+func (s *AppService) OpenFolderDialog() (*ops.FolderTree, error) {
+	dirPath, err := s.PickFolderDialog()
+	if err != nil || dirPath == "" {
+		return nil, err
+	}
+	return s.OpenFolder(dirPath)
+}
+
+// OpenFolder activates path as the current folder workspace and returns its filtered tree.
+func (s *AppService) OpenFolder(path string) (*ops.FolderTree, error) {
+	tree, err := s.svc.OpenFolder(path)
+	if err != nil {
+		return nil, err
+	}
+	return &tree, nil
+}
+
+// RefreshFolder rescans the currently active folder workspace.
+func (s *AppService) RefreshFolder() (*ops.FolderTree, error) {
+	tree, err := s.svc.RefreshFolder()
+	if err != nil {
+		return nil, err
+	}
+	return &tree, nil
+}
+
+// CloseFolder deactivates the current folder workspace.
+func (s *AppService) CloseFolder() {
+	s.svc.CloseFolder()
+}
+
+// OpenFolderFile opens a file inside the active folder workspace as a document buffer.
+func (s *AppService) OpenFolderFile(path string) (*TabDocument, error) {
+	view, err := s.svc.OpenFolderFile(path)
+	if err != nil {
+		if errors.Is(err, doc.ErrUnsupportedFileType) {
+			return nil, errors.New(FormatUnsupportedDropMessage([]string{filepath.Base(path)}))
+		}
+		return nil, err
+	}
+	tab := s.toTab(view.Document, view.Render)
+	return &tab, nil
+}
+
 // FormatUnsupportedDropMessage returns a concise explanation when one or more non-Markdown files are rejected.
 func FormatUnsupportedDropMessage(rejectedNames []string) string {
 	if len(rejectedNames) == 0 {
@@ -329,10 +398,20 @@ func FormatUnsupportedDropMessage(rejectedNames []string) string {
 	return fmt.Sprintf("Downright only opens Markdown (.md) and plain text (.txt) files — skipped %d unsupported files (%s%s).", len(rejectedNames), strings.Join(preview, ", "), suffix)
 }
 
-func handleDroppedFiles(svc *ops.Service, appSvc *AppService, paths []string) (opened []TabDocument, rejectedNames []string, notice string) {
+func handleDroppedPaths(svc *ops.Service, appSvc *AppService, paths []string) (opened []TabDocument, openedFolder *ops.FolderTree, rejectedNames []string, notice string) {
 	for _, rawPath := range paths {
 		p := strings.TrimSpace(rawPath)
 		if p == "" {
+			continue
+		}
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			tree, err := svc.OpenFolder(p)
+			if err != nil {
+				rejectedNames = append(rejectedNames, filepath.Base(p))
+				continue
+			}
+			treeCopy := tree
+			openedFolder = &treeCopy
 			continue
 		}
 		view, err := svc.OpenFile(p)
@@ -345,6 +424,11 @@ func handleDroppedFiles(svc *ops.Service, appSvc *AppService, paths []string) (o
 		}
 	}
 	notice = FormatUnsupportedDropMessage(rejectedNames)
+	return opened, openedFolder, rejectedNames, notice
+}
+
+func handleDroppedFiles(svc *ops.Service, appSvc *AppService, paths []string) (opened []TabDocument, rejectedNames []string, notice string) {
+	opened, _, rejectedNames, notice = handleDroppedPaths(svc, appSvc, paths)
 	return opened, rejectedNames, notice
 }
 

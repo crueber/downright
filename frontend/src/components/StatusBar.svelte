@@ -39,6 +39,10 @@
     <span id="status-path">{path}</span>
     <span class="status-dot" aria-hidden="true">&middot;</span>
     <span id="status-privacy">{privacyLabel}</span>
+    {#if settings.autoSave}
+      <span class="status-dot" aria-hidden="true">&middot;</span>
+      <span id="status-autosave">Auto-save</span>
+    {/if}
   </div>
   <div class="status-right">
     <span id="status-width">{widthLabel}</span>

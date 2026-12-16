@@ -14,6 +14,7 @@ import type {
   DocumentKind,
   DropNotice,
   FileAssocStatus,
+  FolderTree,
   MarkdownSettings,
   MenuActionType,
   RecentFile,
@@ -150,6 +151,156 @@ let fallbackAssoc: FileAssocStatus = {
 };
 let untitledCounter = 1;
 let currentWindowName = '';
+let fallbackActiveFolder: FolderTree | null = null;
+
+const PREVIEW_FOLDER_ROOT = '~/Projects/downright-docs';
+
+const INITIAL_PREVIEW_FOLDER_FILES: Record<string, { title: string; kind: DocumentKind; content: string }> = {
+  [`${PREVIEW_FOLDER_ROOT}/README.md`]: {
+    title: 'README.md',
+    kind: 'markdown',
+    content: [
+      '---',
+      'title: "Downright Documentation"',
+      'status: "Offline Workspace"',
+      '---',
+      '',
+      '# Downright Documentation',
+      '',
+      'Open any folder to browse its Markdown and plain-text files from the far-left project sidebar without cluttering the top tab bar.',
+      '',
+      '## Project Mode Rules',
+      '',
+      '- **Single Active Buffer:** Selecting another file replaces the open buffer instead of accumulating tabs.',
+      '- **Switch-Away Guard:** Departing a modified file prompts to **Save** or **Discard Changes** unless **Auto-Save Edits** is turned on.',
+      '- **Auto-Save:** Saves edits automatically after **30 seconds** idle or immediately when switching away from the open file.',
+      '',
+      '## Quick Checklist',
+      '',
+      '1. Pick `docs/getting-started.md` or `architecture.md` in the left folder sidebar.',
+      '2. Toggle **Outline** alongside the folder sidebar — both rails sit cleanly side by side.'
+    ].join('\n')
+  },
+  [`${PREVIEW_FOLDER_ROOT}/architecture.md`]: {
+    title: 'architecture.md',
+    kind: 'markdown',
+    content: [
+      '# Architecture Overview',
+      '',
+      'Downright routes all file operations, folder scanning, and atomic disk writes through `internal/ops`.',
+      '',
+      '## Storage Model',
+      '',
+      '- Local `.md` and `.txt` files remain canonical on disk.',
+      '- Directory scanning validates canonical roots and ignores `.git` and `node_modules`.',
+      '',
+      '## Rendering Pipeline',
+      '',
+      'Every buffer renders in sub-millisecond incremental blocks with zero scroll drift.'
+    ].join('\n')
+  },
+  [`${PREVIEW_FOLDER_ROOT}/docs/getting-started.md`]: {
+    title: 'getting-started.md',
+    kind: 'markdown',
+    content: [
+      '# Getting Started',
+      '',
+      '## Keyboard Navigation',
+      '',
+      '- `Cmd/Ctrl+Alt+O` opens a folder workspace.',
+      '- `Cmd/Ctrl+B` toggles the folder sidebar visibility.',
+      '- `Cmd/Ctrl+\\` toggles the Markdown outline sidebar.'
+    ].join('\n')
+  },
+  [`${PREVIEW_FOLDER_ROOT}/docs/auto-save-guide.md`]: {
+    title: 'auto-save-guide.md',
+    kind: 'markdown',
+    content: [
+      '# Auto-Save Behavior',
+      '',
+      'Enable **Auto-Save Edits** in **Settings** (`Cmd/Ctrl+,`) to write disk-backed files:',
+      '',
+      '- After **30 seconds** without typing.',
+      '- Immediately whenever switching away to another file or closing the folder.'
+    ].join('\n')
+  },
+  [`${PREVIEW_FOLDER_ROOT}/notes/changelog.txt`]: {
+    title: 'changelog.txt',
+    kind: 'plaintext',
+    content: [
+      'Downright Folder Workspace Notes',
+      '--------------------------------',
+      '- Plain text files open cleanly without Markdown parsing.',
+      '- Switching away honors the same unsaved-changes and auto-save rules.'
+    ].join('\n')
+  }
+};
+
+let fallbackFolderStore: Record<string, { title: string; kind: DocumentKind; content: string }> = structuredClone(
+  INITIAL_PREVIEW_FOLDER_FILES
+);
+let fallbackOpenDocs = new Map<string, { path: string; title: string; kind: DocumentKind; content: string }>();
+
+function buildPreviewFolderTree(): FolderTree {
+  return {
+    rootPath: PREVIEW_FOLDER_ROOT,
+    name: 'downright-docs',
+    fileCount: 5,
+    entries: [
+      {
+        name: 'docs',
+        path: `${PREVIEW_FOLDER_ROOT}/docs`,
+        relPath: 'docs',
+        isDir: true,
+        children: [
+          {
+            name: 'auto-save-guide.md',
+            path: `${PREVIEW_FOLDER_ROOT}/docs/auto-save-guide.md`,
+            relPath: 'docs/auto-save-guide.md',
+            isDir: false,
+            kind: 'markdown'
+          },
+          {
+            name: 'getting-started.md',
+            path: `${PREVIEW_FOLDER_ROOT}/docs/getting-started.md`,
+            relPath: 'docs/getting-started.md',
+            isDir: false,
+            kind: 'markdown'
+          }
+        ]
+      },
+      {
+        name: 'notes',
+        path: `${PREVIEW_FOLDER_ROOT}/notes`,
+        relPath: 'notes',
+        isDir: true,
+        children: [
+          {
+            name: 'changelog.txt',
+            path: `${PREVIEW_FOLDER_ROOT}/notes/changelog.txt`,
+            relPath: 'notes/changelog.txt',
+            isDir: false,
+            kind: 'plaintext'
+          }
+        ]
+      },
+      {
+        name: 'architecture.md',
+        path: `${PREVIEW_FOLDER_ROOT}/architecture.md`,
+        relPath: 'architecture.md',
+        isDir: false,
+        kind: 'markdown'
+      },
+      {
+        name: 'README.md',
+        path: `${PREVIEW_FOLDER_ROOT}/README.md`,
+        relPath: 'README.md',
+        isDir: false,
+        kind: 'markdown'
+      }
+    ]
+  };
+}
 
 function loadFallbackConfig(): MarkdownSettings {
   try {
@@ -290,6 +441,7 @@ async function callGo<T>(method: string, ...args: unknown[]): Promise<T> {
 
 export interface EventHandlers {
   onOpenFile?: (doc: TabDocument) => void;
+  onOpenFolder?: (tree: FolderTree) => void;
   onExternalChange?: (payload: { id: string; path: string; content?: string }) => void;
   onUpdateAvailable?: (status: UpdateStatus) => void;
   onMenuAction?: (action: MenuActionType) => void;
@@ -322,9 +474,11 @@ export const bridge = {
           : BUILTIN_THEMES;
         const rawAssoc = (raw.fileAssoc ?? raw.assoc ?? {}) as Record<string, unknown>;
         const rawRecent = Array.isArray(raw.recentFiles) ? (raw.recentFiles as RecentFile[]) : [];
+        const rawFolder = (raw.folder as FolderTree | undefined) ?? null;
         return {
-          tabs: rawTabs.length ? rawTabs : createInitialFallbackTabs(),
+          tabs: rawTabs.length ? rawTabs : rawFolder ? [] : createInitialFallbackTabs(),
           activeTabId: raw.activeTabId ? String(raw.activeTabId) : rawTabs[0]?.id,
+          folder: rawFolder,
           config: { ...DEFAULT_SETTINGS, ...((raw.config as Partial<MarkdownSettings>) ?? {}) },
           recentFiles: rawRecent,
           themes: rawThemes.length ? rawThemes : BUILTIN_THEMES,
@@ -339,6 +493,7 @@ export const bridge = {
 
     return {
       tabs: createInitialFallbackTabs(),
+      folder: fallbackActiveFolder,
       config: { ...fallbackConfig },
       recentFiles: [...fallbackRecent],
       themes: BUILTIN_THEMES,
@@ -426,6 +581,71 @@ export const bridge = {
       document.body.appendChild(input);
       input.click();
     });
+  },
+
+  async pickFolderDialog(): Promise<string> {
+    if (wailsActive) {
+      return (await callGo<string>('PickFolderDialog')) || '';
+    }
+    return PREVIEW_FOLDER_ROOT;
+  },
+
+  async openFolderDialog(): Promise<FolderTree | null> {
+    if (wailsActive) {
+      return await callGo<FolderTree | null>('OpenFolderDialog');
+    }
+    fallbackActiveFolder = buildPreviewFolderTree();
+    return fallbackActiveFolder;
+  },
+
+  async openFolder(path: string): Promise<FolderTree | null> {
+    if (wailsActive) {
+      return await callGo<FolderTree | null>('OpenFolder', path);
+    }
+    fallbackActiveFolder = buildPreviewFolderTree();
+    return fallbackActiveFolder;
+  },
+
+  async refreshFolder(): Promise<FolderTree | null> {
+    if (wailsActive) {
+      return await callGo<FolderTree | null>('RefreshFolder');
+    }
+    if (!fallbackActiveFolder) return null;
+    fallbackActiveFolder = buildPreviewFolderTree();
+    return fallbackActiveFolder;
+  },
+
+  async closeFolder(): Promise<void> {
+    if (wailsActive) {
+      await callGo<void>('CloseFolder');
+      return;
+    }
+    fallbackActiveFolder = null;
+  },
+
+  async openFolderFile(path: string): Promise<TabDocument | null> {
+    if (wailsActive) {
+      return await callGo<TabDocument | null>('OpenFolderFile', path);
+    }
+    const entry = fallbackFolderStore[path];
+    if (!entry) {
+      throw new Error(`File not found in preview folder: ${path}`);
+    }
+    let hash = 2166136261;
+    for (let i = 0; i < path.length; i++) {
+      hash ^= path.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    const id = `tab-folder-${(hash >>> 0).toString(16)}-${Date.now()}`;
+    fallbackOpenDocs.set(id, { path, title: entry.title, kind: entry.kind, content: entry.content });
+    return {
+      id,
+      title: entry.title,
+      path,
+      kind: entry.kind,
+      dirty: false,
+      content: entry.content
+    };
   },
 
   async getRecentFiles(): Promise<RecentFile[]> {
@@ -528,10 +748,16 @@ export const bridge = {
     if (wailsActive) {
       return await callGo<SaveResult | null>('SaveDocument', id, content);
     }
+    const meta = fallbackOpenDocs.get(id);
+    if (meta && fallbackFolderStore[meta.path]) {
+      fallbackFolderStore[meta.path] = { ...fallbackFolderStore[meta.path], content };
+      meta.content = content;
+    }
     return {
       id,
-      path: '',
-      title: '',
+      path: meta?.path ?? '',
+      title: meta?.title ?? '',
+      kind: meta?.kind,
       dirty: false,
       savedAt: new Date().toISOString()
     };
@@ -541,10 +767,12 @@ export const bridge = {
     if (wailsActive) {
       return await callGo<SaveResult | null>('SaveExistingDocument', id);
     }
+    const meta = fallbackOpenDocs.get(id);
     return {
       id,
-      path: '',
-      title: '',
+      path: meta?.path ?? '',
+      title: meta?.title ?? '',
+      kind: meta?.kind,
       dirty: false,
       savedAt: new Date().toISOString()
     };
@@ -554,10 +782,16 @@ export const bridge = {
     if (wailsActive) {
       return await callGo<SaveResult | null>('SaveDocumentAs', id, content);
     }
+    const meta = fallbackOpenDocs.get(id);
+    if (meta && fallbackFolderStore[meta.path]) {
+      fallbackFolderStore[meta.path] = { ...fallbackFolderStore[meta.path], content };
+      meta.content = content;
+    }
     return {
       id,
-      path: '',
-      title: '',
+      path: meta?.path ?? '',
+      title: meta?.title ?? '',
+      kind: meta?.kind,
       dirty: false,
       savedAt: new Date().toISOString()
     };
@@ -589,6 +823,7 @@ export const bridge = {
 
   async closeDocument(id: string): Promise<void> {
     resetPreviewCache(id);
+    fallbackOpenDocs.delete(id);
     if (wailsActive) {
       try {
         await callGo<void>('CloseDocument', id);
@@ -716,6 +951,13 @@ export const bridge = {
         unsubs.push(
           Events.On('downright:open-file', (ev) => {
             if (ev?.data) handlers.onOpenFile?.(ev.data as TabDocument);
+          })
+        );
+      }
+      if (handlers.onOpenFolder) {
+        unsubs.push(
+          Events.On('downright:open-folder', (ev) => {
+            if (ev?.data) handlers.onOpenFolder?.(ev.data as FolderTree);
           })
         );
       }

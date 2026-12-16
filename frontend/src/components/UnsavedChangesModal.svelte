@@ -22,6 +22,20 @@
   const firstDoc = $derived(docs[0]);
 
   const headingText = $derived.by(() => {
+    if (scope === 'switch') {
+      return isMulti
+        ? `Save changes to ${docs.length} documents before switching?`
+        : firstDoc
+          ? `Save changes to “${firstDoc.title}” before switching?`
+          : 'Save changes before switching?';
+    }
+    if (scope === 'folder') {
+      return isMulti
+        ? `Save changes to ${docs.length} documents before closing folder?`
+        : firstDoc
+          ? `Save changes to “${firstDoc.title}” before closing folder?`
+          : 'Save changes before closing folder?';
+    }
     if (scope === 'tab' && firstDoc) {
       return `Save changes to “${firstDoc.title}”?`;
     }

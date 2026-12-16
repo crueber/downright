@@ -60,6 +60,7 @@ export const DEFAULT_SETTINGS: MarkdownSettings = {
   lineWrap: true,
   fontScale: 100,
   autoCheckUpdates: false,
+  autoSave: false,
   theme: 'alabaster'
 };
 

@@ -39,6 +39,9 @@ func TestDefault(t *testing.T) {
 	if cfg.FontScale != 100 {
 		t.Fatalf("FontScale = %d, want 100", cfg.FontScale)
 	}
+	if cfg.AutoSave {
+		t.Fatalf("AutoSave should default to false")
+	}
 }
 
 func TestClamp(t *testing.T) {
@@ -138,7 +141,7 @@ func TestLoadPartialAndMalformed(t *testing.T) {
 	if cfg.Theme != "sepia" || cfg.FontScale != 120 {
 		t.Fatalf("partial values not applied: %+v", cfg)
 	}
-	if !cfg.Frontmatter || cfg.ViewerMaxWidth != 700 || cfg.RawHTML != "escaped" {
+	if !cfg.Frontmatter || cfg.ViewerMaxWidth != 700 || cfg.RawHTML != "escaped" || cfg.AutoSave {
 		t.Fatalf("omitted fields did not retain defaults: %+v", cfg)
 	}
 
@@ -162,6 +165,7 @@ func TestSaveAndRoundTrip(t *testing.T) {
 	want.ViewerMaxWidth = 9000 // clamped to 1060
 	want.RawHTML = "sanitized"
 	want.RemoteImages = true
+	want.AutoSave = true
 	want.FontScale = 115
 
 	if err := Save(path, want); err != nil {

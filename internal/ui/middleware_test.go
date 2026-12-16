@@ -286,9 +286,15 @@ func TestFocusModeAndShortcutsCSS_GeometryAndPrint(t *testing.T) {
 	if len(m) != 2 || !strings.Contains(m[1], "display: none;") {
 		t.Fatalf("expected .app-shell.is-focus-mode rule hiding chrome with display: none;")
 	}
-	for _, selector := range []string{".topbar", ".tabbar", ".toc-rail", ".toc-sash", ".statusbar"} {
+	for _, selector := range []string{".topbar", ".tabbar", ".folder-rail", ".folder-sash", ".toc-rail", ".toc-sash", ".statusbar"} {
 		if !strings.Contains(css, ".app-shell.is-focus-mode "+selector) {
 			t.Fatalf("expected .app-shell.is-focus-mode to hide %s", selector)
+		}
+	}
+
+	for _, required := range []string{".folder-rail", ".folder-sash", ".folder-tree", ".folder-file-row"} {
+		if !strings.Contains(css, required) {
+			t.Fatalf("expected %q rule in editorial.css", required)
 		}
 	}
 
@@ -297,7 +303,7 @@ func TestFocusModeAndShortcutsCSS_GeometryAndPrint(t *testing.T) {
 		t.Fatalf("expected @media print in editorial.css")
 	}
 	printCSS := css[printIdx:]
-	for _, hidden := range []string{".focus-exit-pill", ".focus-progress-track", ".modal-backdrop"} {
+	for _, hidden := range []string{".folder-rail", ".folder-sash", ".focus-exit-pill", ".focus-progress-track", ".modal-backdrop"} {
 		if !strings.Contains(printCSS, hidden) {
 			t.Fatalf("expected @media print to hide %s", hidden)
 		}

@@ -43,6 +43,7 @@
         <a href="#themes">Themes</a>
         <a href="#download">Download</a>
         <a href="#cli">CLI</a>
+        <a href="#faq">FAQ</a>
         <a href="https://github.com/crueber/downright" target="_blank" rel="noopener">GitHub</a>
       </nav>
       <a class="nav-cta" href="https://github.com/crueber/downright/releases/latest" target="_blank" rel="noopener">Download</a>
@@ -320,12 +321,74 @@ make check
         </div>
       </div>
     </section>
+
+    <section class="band" id="faq">
+      <div class="container">
+        <div class="band-head">
+          <div class="band-kicker">FAQ</div>
+          <h2>Frequently Asked Questions</h2>
+          <p>Quick answers about licensing, first-launch signing, privacy, folder mode, and how Downright works.</p>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>Is Downright really free?</summary>
+            <div class="faq-body">
+              <p><strong>Yes — Downright is 100% free, open source, and always will be.</strong> It is licensed under the <a href="https://github.com/crueber/downright/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a> with no subscriptions, paywalls, accounts, ads, or telemetry. You can inspect the full source code, build it yourself, modify it, or share it freely.</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>Why does macOS or Windows warn on the first launch?</summary>
+            <div class="faq-body">
+              <p>Release installers use self-signed OS packaging rather than paid Apple Developer notarization or Windows Authenticode certificates. On macOS, open <strong>System Settings &rsaquo; Privacy &amp; Security</strong> and choose <strong>Open Anyway</strong> once (or run <code>xattr -d com.apple.quarantine ~/Downloads/Downright-*.dmg</code>). On Windows SmartScreen, click <strong>More info &rsaquo; Run anyway</strong>. Subsequent in-app upgrades verify Ed25519 + SHA-256 signatures automatically. Want to help fund Apple notarization? <a href="https://github.com/sponsors/crueber" target="_blank" rel="noopener">Sponsor @crueber on GitHub</a>.</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>Does Downright send any data or telemetry over the network?</summary>
+            <div class="faq-body">
+              <p>No. Downright runs strictly offline with zero telemetry, analytics, or user accounts, enforces a <code>default-src 'none'</code> WebView Content Security Policy, and blocks remote images by default (<code>0</code> untrusted outbound bytes). Network requests only happen if you opt into remote images in Settings or trigger an update check against GitHub Releases.</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>Where are my Markdown files, settings, and themes stored?</summary>
+            <div class="faq-body">
+              <p>Your documents remain solely where you keep your <code>.md</code> files on local disk — Downright never locks files inside an opaque database. Saves write atomically (temp file + <code>fsync</code> + rename), with debounced <code>.swap.json</code> crash recovery and optional 30 s / switch-away Auto-Save. App preferences (<code>config.toml</code>), recent paths, and custom JSON v1 themes live in your OS <code>UserConfigDir/downright</code> directory.</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>How does Folder mode work without cluttering the tab bar?</summary>
+            <div class="faq-body">
+              <p>Open any folder (<strong>File &rarr; Open Folder&hellip;</strong>, top-bar <strong>Folder&hellip;</strong>, <code>downright ./docs</code>, or drag-and-drop) to reveal a theme-matched project sidebar on the far left beside your collapsible Outline. Selecting files in that folder swaps a single active buffer instead of filling the top bar with tabs, and switching away from unsaved edits either prompts to Save/Discard or saves automatically when <strong>Auto-Save Edits</strong> is enabled.</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>Does it handle large Markdown files, math, diagrams, and plain text?</summary>
+            <div class="faq-body">
+              <p>Yes. The pure-Go <code>goldmark</code> + <code>chroma/v2</code> + <code>bluemonday</code> pipeline renders 500 KB documents in under 50 ms with chunked DOM layout and <code>0 px</code> scrollbar drift. Bundled KaTeX equations and Mermaid flowcharts render completely offline, standalone images open in a fitted lightbox, and <code>.txt</code> / <code>.log</code> files open in a clean plain-text editor mode.</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>Can Downright open .md files automatically on double-click?</summary>
+            <div class="faq-body">
+              <p>Yes. Open <strong>Settings</strong> (<code>Cmd/Ctrl+,</code>) &rarr; <strong>System &amp; File Associations</strong> and click <strong>Set as Default</strong> (or run <code>downright assoc register</code>) to register <code>.md</code>, <code>.markdown</code>, <code>.mdown</code>, and <code>.mkd</code> handlers cleanly on macOS, Linux, and Windows.</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer class="site-footer">
     <div class="container footer-inner">
       <span>MIT License · Copyright 2026 Christopher Rueber</span>
       <div class="footer-links">
+        <a href="#faq">FAQ</a>
         <a href="https://github.com/crueber/downright" target="_blank" rel="noopener">GitHub</a>
         <a href="https://github.com/crueber/downright/releases/latest" target="_blank" rel="noopener">Releases</a>
         <a href="https://github.com/crueber/downright/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">Architecture</a>

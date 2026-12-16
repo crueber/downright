@@ -555,6 +555,259 @@ button, input, textarea {
   background: var(--dr-bg);
 }
 
+/* Far-Left Collapsible & Resizable Project Folder Sidebar */
+.folder-rail {
+  width: 248px;
+  min-width: 248px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--dr-surface-2);
+  color: var(--dr-text);
+  transition: width 0.18s ease, min-width 0.18s ease, opacity 0.15s ease;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.folder-rail.is-resizing {
+  transition: none;
+}
+.folder-rail.is-collapsed {
+  width: 0;
+  min-width: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.folder-sash {
+  position: relative;
+  width: 9px;
+  min-width: 9px;
+  margin-left: -4px;
+  margin-right: -4px;
+  cursor: col-resize;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 13;
+  user-select: none;
+  flex-shrink: 0;
+}
+.folder-sash::before {
+  content: "";
+  width: 1px;
+  height: 100%;
+  background: var(--dr-border-subtle);
+  transition: width 0.12s ease, background 0.12s ease;
+}
+.folder-sash:hover::before,
+.folder-sash.is-dragging::before {
+  width: 3px;
+  background: var(--dr-accent);
+}
+
+.folder-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 12px 8px;
+  border-bottom: 1px solid var(--dr-border-subtle);
+  flex-shrink: 0;
+}
+.folder-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.folder-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dr-subtle);
+}
+.folder-name {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--dr-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.folder-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--dr-muted);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--dr-surface-elevated);
+  border: 1px solid var(--dr-border-subtle);
+}
+.folder-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--dr-muted);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.folder-icon-btn:hover {
+  background: var(--dr-surface-elevated);
+  color: var(--dr-text);
+}
+
+.folder-filter-wrap {
+  padding: 8px 10px 4px;
+  flex-shrink: 0;
+}
+.folder-filter-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--dr-border);
+  border-radius: 6px;
+  background: var(--dr-bg);
+  color: var(--dr-text);
+  font-size: 12px;
+}
+.folder-filter-input::placeholder {
+  color: var(--dr-subtle);
+}
+
+.folder-scroll-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 6px 20px;
+}
+.folder-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.folder-branch {
+  display: flex;
+  flex-direction: column;
+}
+.folder-children {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.folder-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dr-muted);
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.folder-row:hover {
+  background: var(--dr-surface-elevated);
+  color: var(--dr-text);
+}
+.folder-dir-row {
+  color: var(--dr-text);
+  font-weight: 550;
+}
+.folder-file-row.is-active {
+  background: var(--dr-accent-soft);
+  color: var(--dr-accent);
+  font-weight: 600;
+}
+.folder-chevron {
+  flex-shrink: 0;
+  color: var(--dr-subtle);
+  transition: transform 0.14s ease;
+}
+.folder-chevron.is-expanded {
+  transform: rotate(90deg);
+}
+.folder-dir-icon {
+  flex-shrink: 0;
+  color: var(--dr-muted);
+}
+.folder-node-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-kind-badge {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--dr-surface-elevated);
+  border: 1px solid var(--dr-border-subtle);
+  color: var(--dr-subtle);
+  flex-shrink: 0;
+}
+.folder-empty,
+.folder-truncated {
+  padding: 12px 10px;
+  font-size: 12px;
+  color: var(--dr-muted);
+  font-style: italic;
+}
+
+.empty-stage {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: var(--dr-bg);
+}
+.empty-stage-card {
+  max-width: 380px;
+  padding: 22px 26px;
+  border-radius: 12px;
+  background: var(--dr-surface-elevated);
+  border: 1px solid var(--dr-border-subtle);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.empty-stage-title {
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 650;
+  color: var(--dr-text);
+}
+.empty-stage-desc {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--dr-muted);
+}
+
 /* Collapsible & Resizable Left TOC Rail */
 .toc-rail {
   width: 248px;
@@ -2270,6 +2523,8 @@ mark.dr-find-hit-active {
 }
 .app-shell.is-focus-mode .topbar,
 .app-shell.is-focus-mode .tabbar,
+.app-shell.is-focus-mode .folder-rail,
+.app-shell.is-focus-mode .folder-sash,
 .app-shell.is-focus-mode .toc-rail,
 .app-shell.is-focus-mode .toc-sash,
 .app-shell.is-focus-mode .statusbar {
@@ -2657,7 +2912,7 @@ mark.dr-find-hit-active {
     background: #ffffff !important;
     color: #000000 !important;
   }
-  .topbar, .tabbar, .toc-rail, .toc-sash, .editor-pane, .split-sash, .statusbar, .find-bar, .theme-popover, .recent-popover, .open-tabs-popover, .modal-backdrop, .lightbox-backdrop, .editorial-banner, .drop-overlay, .focus-hud, .focus-exit-pill, .focus-progress-track {
+  .topbar, .tabbar, .folder-rail, .folder-sash, .toc-rail, .toc-sash, .editor-pane, .split-sash, .statusbar, .find-bar, .theme-popover, .recent-popover, .open-tabs-popover, .modal-backdrop, .lightbox-backdrop, .editorial-banner, .drop-overlay, .focus-hud, .focus-exit-pill, .focus-progress-track {
     display: none !important;
   }
   .preview-pane {

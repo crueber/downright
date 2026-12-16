@@ -84,6 +84,7 @@ type Service struct {
 	docs            *doc.Manager
 	updater         *updater.Client
 	blocks          map[string][]markdown.Block
+	folderRoot      string
 	watchCancel     context.CancelFunc
 }
 

@@ -564,3 +564,95 @@ func TestWindowThemeOptions(t *testing.T) {
 		t.Fatalf("fallback dark window options = (%+v, %q, %v)", bgFallback, macFallback, winFallback)
 	}
 }
+
+func TestAppServiceFolderOperationsAndMenu(t *testing.T) {
+	appSvc, svc, root := newTestAppService(t)
+	proj := filepath.Join(root, "docs-proj")
+	outside := filepath.Join(root, "outside")
+	if err := os.MkdirAll(filepath.Join(proj, "guide"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	readmePath := filepath.Join(proj, "README.md")
+	chapPath := filepath.Join(proj, "guide", "chap1.md")
+	outsidePath := filepath.Join(outside, "leak.md")
+	if err := os.WriteFile(readmePath, []byte("# Docs Root\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chapPath, []byte("# Chapter 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outsidePath, []byte("# Leak\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tree, err := appSvc.OpenFolder(proj)
+	if err != nil || tree == nil || tree.RootPath != proj || tree.FileCount != 2 {
+		t.Fatalf("OpenFolder failed: tree=%+v err=%v", tree, err)
+	}
+
+	tab, err := appSvc.OpenFolderFile(chapPath)
+	if err != nil || tab == nil || tab.Path != chapPath {
+		t.Fatalf("OpenFolderFile inside root failed: tab=%+v err=%v", tab, err)
+	}
+	if _, err := appSvc.OpenFolderFile(outsidePath); err == nil {
+		t.Fatal("expected OpenFolderFile outside root to fail")
+	}
+
+	// Active folder with 1 open document hydrates Folder on GetInitialState.
+	stateWithDoc := appSvc.GetInitialState()
+	if stateWithDoc.Folder == nil || stateWithDoc.Folder.RootPath != proj || len(stateWithDoc.Tabs) != 1 {
+		t.Fatalf("unexpected GetInitialState with folder+doc: folder=%+v tabs=%d", stateWithDoc.Folder, len(stateWithDoc.Tabs))
+	}
+
+	// Close document inside empty folder: GetInitialState must keep Tabs empty (no Welcome.md fallback).
+	if err := appSvc.CloseDocument(tab.ID); err != nil {
+		t.Fatal(err)
+	}
+	emptyDir := filepath.Join(root, "empty-proj")
+	if err := os.MkdirAll(emptyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appSvc.OpenFolder(emptyDir); err != nil {
+		t.Fatal(err)
+	}
+	emptyState := appSvc.GetInitialState()
+	if emptyState.Folder == nil || emptyState.Folder.RootPath != emptyDir || len(emptyState.Tabs) != 0 {
+		t.Fatalf("empty folder should not fall back to Welcome.md: folder=%+v tabs=%+v", emptyState.Folder, emptyState.Tabs)
+	}
+
+	// RefreshFolder & CloseFolder
+	if err := os.WriteFile(filepath.Join(emptyDir, "fresh.md"), []byte("# Fresh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	refreshed, err := appSvc.RefreshFolder()
+	if err != nil || refreshed.FileCount != 1 {
+		t.Fatalf("RefreshFolder failed: %+v err=%v", refreshed, err)
+	}
+	appSvc.CloseFolder()
+	if _, ok := svc.ActiveFolder(); ok {
+		t.Fatal("expected folder closed after CloseFolder")
+	}
+
+	// handleDroppedPaths recognizes directories as folder workspaces
+	openedTabs, droppedFolder, rejected, notice := handleDroppedPaths(svc, appSvc, []string{proj})
+	if droppedFolder == nil || droppedFolder.RootPath != proj || len(openedTabs) != 0 || len(rejected) != 0 || notice != "" {
+		t.Fatalf("handleDroppedPaths directory mismatch: folder=%+v tabs=%+v rej=%+v notice=%q", droppedFolder, openedTabs, rejected, notice)
+	}
+
+	// Native menu items registered for Folder operations
+	menu := application.NewMenu()
+	fileMenu := menu.AddSubmenu("File")
+	viewMenu := menu.AddSubmenu("View")
+	var actions []string
+	emit := func(action string) { actions = append(actions, action) }
+	addFileFolderMenuItems(fileMenu, emit)
+	addViewFolderMenuItem(viewMenu, emit)
+	for _, label := range []string{"Open Folder...", "Close Folder", "Toggle Folder Sidebar"} {
+		if menu.FindByLabel(label) == nil {
+			t.Fatalf("expected menu item %q to be registered", label)
+		}
+	}
+}

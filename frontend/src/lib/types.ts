@@ -22,7 +22,25 @@ export interface MarkdownSettings {
   lineWrap: boolean;
   fontScale: number;
   autoCheckUpdates: boolean;
+  autoSave: boolean;
   theme: string;
+}
+
+export interface FolderNode {
+  name: string;
+  path: string;
+  relPath: string;
+  isDir: boolean;
+  kind?: DocumentKind;
+  children?: FolderNode[];
+}
+
+export interface FolderTree {
+  rootPath: string;
+  name: string;
+  entries: FolderNode[];
+  fileCount: number;
+  truncated?: boolean;
 }
 
 export interface TocItem {
@@ -178,7 +196,7 @@ export interface DirtyDocSummary {
   isUntitled: boolean;
 }
 
-export type CloseConfirmScope = 'tab' | 'window' | 'app';
+export type CloseConfirmScope = 'tab' | 'window' | 'app' | 'switch' | 'folder';
 
 export interface CloseConfirmRequest {
   scope: CloseConfirmScope;
@@ -195,6 +213,7 @@ export interface RecentFile {
 export interface BootstrapState {
   tabs: TabDocument[];
   activeTabId?: string;
+  folder?: FolderTree | null;
   config: MarkdownSettings;
   recentFiles: RecentFile[];
   themes: ThemeInfo[];
@@ -206,6 +225,9 @@ export interface BootstrapState {
 export type MenuActionType =
   | 'new'
   | 'open'
+  | 'open-folder'
+  | 'close-folder'
+  | 'toggle-folder'
   | 'save'
   | 'save-as'
   | 'close-tab'

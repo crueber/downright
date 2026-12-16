@@ -320,6 +320,22 @@
 
         <div class="setting-row">
           <div class="setting-info">
+            <span class="setting-name">Auto-Save Edits</span>
+            <span class="setting-desc">Save changes automatically after 30 s idle or when switching away from an open file</span>
+          </div>
+          <label class="toggle-switch">
+            <input
+              type="checkbox"
+              id="set-auto-save"
+              checked={settings.autoSave}
+              onchange={(ev) => onUpdateSetting('autoSave', (ev.currentTarget as HTMLInputElement).checked)}
+            />
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <span class="setting-name">Split Scroll Sync</span>
             <span class="setting-desc">Keep editor and preview aligned on AST anchors</span>
           </div>

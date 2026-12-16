@@ -3,6 +3,7 @@
   import ConflictBanner from './components/ConflictBanner.svelte';
   import EditorPane from './components/EditorPane.svelte';
   import FindBar from './components/FindBar.svelte';
+  import FolderRail from './components/FolderRail.svelte';
   import ImageLightbox from './components/ImageLightbox.svelte';
   import OpenTabsPopover from './components/OpenTabsPopover.svelte';
   import PreviewPane from './components/PreviewPane.svelte';
@@ -25,6 +26,8 @@
     DirtyDocSummary,
     DocStats,
     FileAssocStatus,
+    FolderNode,
+    FolderTree,
     LightboxState,
     MarkdownSettings,
     MenuActionType,
@@ -83,14 +86,58 @@
   let checkingUpdates = $state(false);
   let isWails = $state(false);
 
+  let folderTree = $state<FolderTree | null>(null);
+  let folderSidebarOpen = $state(false);
   let unsavedPrompt = $state<{
     scope: CloseConfirmScope;
     targetTabId?: string;
     windowName?: string;
     docs: DirtyDocSummary[];
+    pendingAction?: PendingFolderAction;
+    restoreFolderOnCancel?: string | null;
   } | null>(null);
   let unsavedSaving = $state(false);
   let unsavedError = $state('');
+
+  type PendingFolderAction =
+    | { type: 'open-file'; path: string }
+    | { type: 'open-folder-path'; path: string }
+    | { type: 'open-folder-tree'; tree: FolderTree }
+    | { type: 'close-folder' }
+    | { type: 'close-buffer'; tabId: string }
+    | { type: 'open-external-doc'; doc: TabDocument }
+    | { type: 'new-doc' };
+
+  const AUTO_SAVE_DEBOUNCE_MS = 30_000;
+  const autoSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const autoSaveInFlight = new Map<string, Promise<boolean>>();
+
+  const FOLDER_WIDTH_STORAGE_KEY = 'downright.ui.folderWidth';
+  const DEFAULT_FOLDER_WIDTH = 248;
+  const MIN_FOLDER_WIDTH = 176;
+  const MAX_FOLDER_WIDTH = 420;
+
+  function loadSavedFolderWidth(): number {
+    if (typeof localStorage === 'undefined') return DEFAULT_FOLDER_WIDTH;
+    try {
+      const raw = Number(localStorage.getItem(FOLDER_WIDTH_STORAGE_KEY));
+      if (Number.isFinite(raw) && raw >= MIN_FOLDER_WIDTH && raw <= MAX_FOLDER_WIDTH) {
+        return Math.round(raw);
+      }
+    } catch {
+      // Ignore storage failures
+    }
+    return DEFAULT_FOLDER_WIDTH;
+  }
+
+  function saveFolderWidth(width: number): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem(FOLDER_WIDTH_STORAGE_KEY, String(Math.round(width)));
+    } catch {
+      // Ignore storage failures
+    }
+  }
 
   let dropNotice = $state('');
   let dropNoticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -126,6 +173,8 @@
 
   let splitRatio = $state(0.48);
   let sashDragging = $state(false);
+  let folderWidth = $state(loadSavedFolderWidth());
+  let folderSashDragging = $state(false);
   let tocWidth = $state(loadSavedTocWidth());
   let tocSashDragging = $state(false);
   let workspaceWidth = $state(1240);
@@ -151,7 +200,8 @@
   const activeTab = $derived.by(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0] ?? null
   );
-  const hasTabBar = $derived(tabs.length >= 2);
+  const folderActive = $derived(folderTree !== null);
+  const hasTabBar = $derived(!folderActive && tabs.length >= 2);
   const isPlainText = $derived(activeTab?.kind === 'plaintext');
   const effectiveMode = $derived<ViewMode>(isPlainText ? 'editor' : mode);
 
@@ -291,6 +341,17 @@
     applyTypographyAndWidth(settings);
     void bridge.updateConfig({ [key]: value });
 
+    if (key === 'autoSave') {
+      if (value) {
+        for (const t of tabs) {
+          if (t.dirty && t.path) scheduleAutoSave(t);
+        }
+      } else {
+        cancelAllAutoSaveTimers();
+      }
+      return;
+    }
+
     const renderAffecting: Array<keyof MarkdownSettings> = [
       'frontmatter',
       'callouts',
@@ -313,6 +374,7 @@
   let lastTabCycleAt = 0;
   let lastTabCycleSource: 'menu' | 'keydown' | null = null;
   type ToggleSource = 'ui' | 'menu' | 'keydown';
+  const folderToggleGate: { at: number; source: ToggleSource | null } = { at: 0, source: null };
   const focusToggleGate: { at: number; source: ToggleSource | null } = { at: 0, source: null };
   const shortcutsToggleGate: { at: number; source: ToggleSource | null } = { at: 0, source: null };
 
@@ -347,6 +409,13 @@
     });
   }
 
+  function toggleFolderSidebar(source: ToggleSource = 'ui'): void {
+    if (!folderActive) return;
+    if (shouldSkipCrossSourceToggle(folderToggleGate, source)) return;
+    folderSidebarOpen = !folderSidebarOpen;
+    requestAnimationFrame(() => editorComp?.requestMeasure());
+  }
+
   function toggleFocusMode(source: ToggleSource = 'ui'): void {
     if (shouldSkipCrossSourceToggle(focusToggleGate, source)) return;
     setFocusMode(!focusMode);
@@ -371,14 +440,115 @@
     }
   });
 
-  function clampTocWidth(raw: number, containerW = workspaceEl?.clientWidth || workspaceWidth || 1240): number {
-    const maxAllowed = Math.min(MAX_TOC_WIDTH, Math.max(MIN_TOC_WIDTH, Math.floor(containerW * 0.45)));
-    return Math.round(Math.max(MIN_TOC_WIDTH, Math.min(maxAllowed, raw)));
+  function clampFolderWidth(raw: number, containerW = workspaceEl?.clientWidth || workspaceWidth || 1240): number {
+    const minAllowed = containerW < 640 ? 140 : MIN_FOLDER_WIDTH;
+    const maxAllowed = Math.min(MAX_FOLDER_WIDTH, Math.max(minAllowed, Math.floor(containerW * 0.38)));
+    return Math.round(Math.max(minAllowed, Math.min(maxAllowed, raw)));
   }
 
+  function clampTocWidth(raw: number, containerW = workspaceEl?.clientWidth || workspaceWidth || 1240): number {
+    const folderOffset = folderActive && folderSidebarOpen ? clampFolderWidth(folderWidth, containerW) : 0;
+    const avail = Math.max(240, containerW - folderOffset);
+    const minAllowed = containerW < 640 ? 140 : MIN_TOC_WIDTH;
+    const maxAllowed = Math.min(MAX_TOC_WIDTH, Math.max(minAllowed, Math.floor(avail * 0.45)));
+    return Math.round(Math.max(minAllowed, Math.min(maxAllowed, raw)));
+  }
+
+  const effectiveFolderWidth = $derived(clampFolderWidth(folderWidth, workspaceWidth));
   const effectiveTocWidth = $derived(clampTocWidth(tocWidth, workspaceWidth));
 
+  function cancelAutoSaveTimer(id: string): void {
+    const timer = autoSaveTimers.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      autoSaveTimers.delete(id);
+    }
+  }
+
+  function cancelAllAutoSaveTimers(): void {
+    for (const timer of autoSaveTimers.values()) {
+      clearTimeout(timer);
+    }
+    autoSaveTimers.clear();
+  }
+
+  async function autoSaveTab(tab: TabDocument): Promise<boolean> {
+    cancelAutoSaveTimer(tab.id);
+    if (!tab.dirty || !tab.path) return true;
+    const existing = autoSaveInFlight.get(tab.id);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      try {
+        return await saveTab(tab, false);
+      } catch (err) {
+        showDropNotice(err instanceof Error ? err.message : `Auto-save failed for ${tab.title}`);
+        return false;
+      } finally {
+        autoSaveInFlight.delete(tab.id);
+      }
+    })();
+    autoSaveInFlight.set(tab.id, promise);
+    return promise;
+  }
+
+  function scheduleAutoSave(tab: TabDocument): void {
+    cancelAutoSaveTimer(tab.id);
+    if (!settings.autoSave || !tab.dirty || !tab.path) return;
+    const targetId = tab.id;
+    const timer = setTimeout(() => {
+      autoSaveTimers.delete(targetId);
+      const current = tabs.find((t) => t.id === targetId);
+      if (current && settings.autoSave && current.dirty && current.path) {
+        void autoSaveTab(current);
+      }
+    }, AUTO_SAVE_DEBOUNCE_MS);
+    autoSaveTimers.set(targetId, timer);
+  }
+
+  function findFirstFolderFile(nodes: FolderNode[], wantKind?: 'markdown' | 'plaintext'): string {
+    for (const n of nodes) {
+      if (!n.isDir) {
+        if (!wantKind || n.kind === wantKind) return n.path;
+        continue;
+      }
+      if (n.children) {
+        const nested = findFirstFolderFile(n.children, wantKind);
+        if (nested) return nested;
+      }
+    }
+    return '';
+  }
+
+  function pickInitialFolderFile(tree: FolderTree): string {
+    for (const n of tree.entries) {
+      if (!n.isDir && n.kind === 'markdown' && n.name.toLowerCase() === 'readme.md') {
+        return n.path;
+      }
+    }
+    for (const n of tree.entries) {
+      if (!n.isDir && n.kind === 'markdown') {
+        return n.path;
+      }
+    }
+    return findFirstFolderFile(tree.entries, 'markdown') || findFirstFolderFile(tree.entries);
+  }
+
+  function isPathInsideFolder(rootPath: string, filePath: string): boolean {
+    if (!rootPath || !filePath) return false;
+    const normalizedRoot = rootPath.replace(/\\/g, '/').replace(/\/+$/, '');
+    const normalizedFile = filePath.replace(/\\/g, '/');
+    return normalizedFile.startsWith(`${normalizedRoot}/`);
+  }
+
   function selectTab(id: string): void {
+    const prevTab = activeTab;
+    if (prevTab && prevTab.id !== id) {
+      editorComp?.flushPending();
+      if (settings.autoSave && prevTab.dirty && prevTab.path) {
+        void autoSaveTab(prevTab);
+      }
+    }
     lightbox = null;
     activeTabId = id;
     tabSwitchGuardUntil = Date.now() + 260;
@@ -419,8 +589,14 @@
 
   async function forceCloseTab(id: string): Promise<void> {
     const idx = tabs.findIndex((t) => t.id === id);
+    cancelAutoSaveTimer(id);
     await bridge.closeDocument(id);
     editorComp?.dropTabState(id);
+    if (folderActive) {
+      tabs = [];
+      activeTabId = '';
+      return;
+    }
     if (tabs.length <= 1) {
       const fresh = await bridge.newDocument();
       tabs = [fresh];
@@ -443,6 +619,17 @@
     if (!tab) return;
 
     if (tab.dirty) {
+      if (settings.autoSave && tab.path) {
+        const saved = await autoSaveTab(tab);
+        if (saved) {
+          if (tabs.length > 1 || folderActive) {
+            await forceCloseTab(tab.id);
+          } else if (isWails) {
+            await bridge.closeCurrentWindow();
+          }
+          return;
+        }
+      }
       unsavedError = '';
       unsavedPrompt = {
         scope: 'tab',
@@ -459,7 +646,7 @@
       return;
     }
 
-    if (tabs.length > 1) {
+    if (tabs.length > 1 || folderActive) {
       await forceCloseTab(tab.id);
     } else if (isWails) {
       await bridge.closeCurrentWindow();
@@ -490,7 +677,34 @@
   async function handleConfirmCloseRequest(req: CloseConfirmRequest): Promise<void> {
     if (unsavedPrompt) return;
     editorComp?.flushPending();
-    const docs = mergeDirtyDocs(req.dirtyDocs ?? []);
+    let docs = mergeDirtyDocs(req.dirtyDocs ?? []);
+    if (docs.length > 0 && settings.autoSave && docs.every((d) => !d.isUntitled && Boolean(d.path))) {
+      let allSaved = true;
+      for (const d of docs) {
+        const local = tabs.find((t) => t.id === d.id);
+        if (local) {
+          const ok = await autoSaveTab(local);
+          if (!ok) {
+            allSaved = false;
+            break;
+          }
+        } else {
+          try {
+            const res = await bridge.saveExistingDocument(d.id);
+            if (!res) {
+              allSaved = false;
+              break;
+            }
+          } catch {
+            allSaved = false;
+            break;
+          }
+        }
+      }
+      if (allSaved) {
+        docs = [];
+      }
+    }
     if (docs.length === 0) {
       if (req.scope === 'app') {
         await bridge.confirmQuit();
@@ -543,6 +757,11 @@
     unsavedSaving = false;
     unsavedPrompt = null;
 
+    if (prompt.pendingAction) {
+      await executePendingFolderAction(prompt.pendingAction);
+      return;
+    }
+
     if (prompt.scope === 'tab' && prompt.targetTabId) {
       await forceCloseTab(prompt.targetTabId);
     } else if (prompt.scope === 'window') {
@@ -558,17 +777,23 @@
     unsavedPrompt = null;
     unsavedError = '';
 
-    if (prompt.scope === 'tab' && prompt.targetTabId) {
+    if (!prompt.pendingAction && prompt.scope === 'tab' && prompt.targetTabId) {
       await forceCloseTab(prompt.targetTabId);
       return;
     }
 
+    cancelAllAutoSaveTimers();
     await bridge.discardDirtyDocuments();
     for (const tab of tabs) {
       if (tab.dirty) {
         tab.dirty = false;
         editorComp?.dropTabState(tab.id);
       }
+    }
+
+    if (prompt.pendingAction) {
+      await executePendingFolderAction(prompt.pendingAction);
+      return;
     }
 
     if (prompt.scope === 'window') {
@@ -580,11 +805,176 @@
 
   function handleUnsavedCancel(): void {
     if (unsavedSaving) return;
+    const prompt = unsavedPrompt;
     unsavedPrompt = null;
     unsavedError = '';
+    if (prompt?.restoreFolderOnCancel !== undefined) {
+      if (prompt.restoreFolderOnCancel) {
+        void bridge.openFolder(prompt.restoreFolderOnCancel);
+      } else {
+        void bridge.closeFolder();
+      }
+    }
+  }
+
+  async function closeAllActiveBuffers(): Promise<void> {
+    for (const tab of tabs) {
+      cancelAutoSaveTimer(tab.id);
+      await bridge.closeDocument(tab.id);
+      editorComp?.dropTabState(tab.id);
+    }
+  }
+
+  async function executePendingFolderAction(action: PendingFolderAction): Promise<void> {
+    switch (action.type) {
+      case 'open-file': {
+        await closeAllActiveBuffers();
+        const doc = await bridge.openFolderFile(action.path);
+        if (!doc) return;
+        tabs = [doc];
+        selectTab(doc.id);
+        break;
+      }
+      case 'open-folder-path': {
+        const tree = await bridge.openFolder(action.path);
+        if (!tree) return;
+        await closeAllActiveBuffers();
+        folderTree = tree;
+        folderSidebarOpen = true;
+        const firstPath = pickInitialFolderFile(tree);
+        if (firstPath) {
+          const doc = await bridge.openFolderFile(firstPath);
+          tabs = doc ? [doc] : [];
+          if (doc) selectTab(doc.id);
+          else activeTabId = '';
+        } else {
+          tabs = [];
+          activeTabId = '';
+        }
+        break;
+      }
+      case 'open-folder-tree': {
+        await closeAllActiveBuffers();
+        folderTree = action.tree;
+        folderSidebarOpen = true;
+        const firstPath = pickInitialFolderFile(action.tree);
+        if (firstPath) {
+          const doc = await bridge.openFolderFile(firstPath);
+          tabs = doc ? [doc] : [];
+          if (doc) selectTab(doc.id);
+          else activeTabId = '';
+        } else {
+          tabs = [];
+          activeTabId = '';
+        }
+        break;
+      }
+      case 'close-folder': {
+        await closeAllActiveBuffers();
+        await bridge.closeFolder();
+        folderTree = null;
+        folderSidebarOpen = false;
+        const fresh = await bridge.newDocument();
+        tabs = [fresh];
+        selectTab(fresh.id);
+        break;
+      }
+      case 'close-buffer': {
+        await forceCloseTab(action.tabId);
+        break;
+      }
+      case 'open-external-doc': {
+        await closeAllActiveBuffers();
+        await bridge.closeFolder();
+        folderTree = null;
+        folderSidebarOpen = false;
+        tabs = [action.doc];
+        selectTab(action.doc.id);
+        break;
+      }
+      case 'new-doc': {
+        await closeAllActiveBuffers();
+        const doc = await bridge.newDocument();
+        tabs = [doc];
+        selectTab(doc.id);
+        if (mode === 'viewer') setMode('split');
+        queueMicrotask(() => editorComp?.focus());
+        break;
+      }
+    }
+  }
+
+  async function runWithDepartingGuard(
+    scope: 'switch' | 'folder' | 'tab',
+    action: PendingFolderAction,
+    restoreFolderOnCancel?: string | null
+  ): Promise<void> {
+    if (unsavedPrompt) return;
+    editorComp?.flushPending();
+    const dirtyTabs = tabs.filter((t) => t.dirty);
+    if (dirtyTabs.length === 0) {
+      await executePendingFolderAction(action);
+      return;
+    }
+
+    if (settings.autoSave && dirtyTabs.every((t) => Boolean(t.path))) {
+      let allSaved = true;
+      for (const dt of dirtyTabs) {
+        const ok = await autoSaveTab(dt);
+        if (!ok) {
+          allSaved = false;
+          break;
+        }
+      }
+      if (allSaved) {
+        await executePendingFolderAction(action);
+        return;
+      }
+    }
+
+    unsavedError = '';
+    unsavedPrompt = {
+      scope,
+      docs: dirtyTabs.map((t) => ({
+        id: t.id,
+        title: t.title,
+        path: t.path,
+        isUntitled: !t.path
+      })),
+      pendingAction: action,
+      restoreFolderOnCancel
+    };
+  }
+
+  async function requestOpenFolderFile(path: string): Promise<void> {
+    if (!folderActive || !path) return;
+    if (activeTab && activeTab.path === path) return;
+    await runWithDepartingGuard('switch', { type: 'open-file', path });
+  }
+
+  async function openFolder(): Promise<void> {
+    if (unsavedPrompt) return;
+    const pickedPath = await bridge.pickFolderDialog();
+    if (!pickedPath) return;
+    await runWithDepartingGuard('switch', { type: 'open-folder-path', path: pickedPath });
+  }
+
+  async function refreshFolderTree(): Promise<void> {
+    if (!folderActive) return;
+    const tree = await bridge.refreshFolder();
+    if (tree) folderTree = tree;
+  }
+
+  async function closeFolderProject(): Promise<void> {
+    if (!folderActive || unsavedPrompt) return;
+    await runWithDepartingGuard('folder', { type: 'close-folder' });
   }
 
   async function createNewTab(): Promise<void> {
+    if (folderActive) {
+      await runWithDepartingGuard('switch', { type: 'new-doc' });
+      return;
+    }
     const doc = await bridge.newDocument();
     tabs = [...tabs, doc];
     selectTab(doc.id);
@@ -593,6 +983,14 @@
   }
 
   function openOrFocusTab(doc: TabDocument, refreshContent = false): void {
+    if (folderActive) {
+      if (doc.path && folderTree && isPathInsideFolder(folderTree.rootPath, doc.path)) {
+        void requestOpenFolderFile(doc.path);
+        return;
+      }
+      void runWithDepartingGuard('folder', { type: 'open-external-doc', doc });
+      return;
+    }
     const existing = tabs.find(
       (t) => t.id === doc.id || (t.path && doc.path && t.path === doc.path)
     );
@@ -689,6 +1087,7 @@
   }
 
   async function saveTab(tab: TabDocument, saveAs = false): Promise<boolean> {
+    cancelAutoSaveTimer(tab.id);
     if (tab.id === activeTabId) {
       editorComp?.flushPending();
     }
@@ -765,6 +1164,7 @@
     if (!tab) return;
     tab.content = nextContent;
     if (!tab.dirty) tab.dirty = true;
+    scheduleAutoSave(tab);
     void renderTab(tab, false, cursorLine);
   }
 
@@ -901,6 +1301,7 @@
   async function handleReloadActive(): Promise<void> {
     const tab = activeTab;
     if (!tab) return;
+    cancelAutoSaveTimer(tab.id);
     const reloaded = await bridge.reloadDocument(tab.id);
     if (reloaded) {
       tab.content = reloaded.content;
@@ -950,6 +1351,15 @@
         break;
       case 'open':
         void openFile();
+        break;
+      case 'open-folder':
+        void openFolder();
+        break;
+      case 'close-folder':
+        void closeFolderProject();
+        break;
+      case 'toggle-folder':
+        toggleFolderSidebar('menu');
         break;
       case 'save':
         void saveActiveTab(false);
@@ -1013,6 +1423,12 @@
     document.body.style.cursor = 'col-resize';
   }
 
+  function startFolderSashDrag(ev: MouseEvent): void {
+    ev.preventDefault();
+    folderSashDragging = true;
+    document.body.style.cursor = 'col-resize';
+  }
+
   function startTocSashDrag(ev: MouseEvent): void {
     ev.preventDefault();
     tocSashDragging = true;
@@ -1020,10 +1436,18 @@
   }
 
   function handleWindowMouseMove(ev: MouseEvent): void {
+    if (folderSashDragging && workspaceEl) {
+      const rect = workspaceEl.getBoundingClientRect();
+      if (rect.width > 0) {
+        folderWidth = clampFolderWidth(ev.clientX - rect.left, rect.width);
+      }
+      return;
+    }
     if (tocSashDragging && workspaceEl) {
       const rect = workspaceEl.getBoundingClientRect();
       if (rect.width > 0) {
-        tocWidth = clampTocWidth(ev.clientX - rect.left, rect.width);
+        const folderOffset = folderActive && folderSidebarOpen ? clampFolderWidth(folderWidth, rect.width) : 0;
+        tocWidth = clampTocWidth(ev.clientX - rect.left - folderOffset, rect.width);
       }
       return;
     }
@@ -1035,6 +1459,13 @@
   }
 
   function handleWindowMouseUp(): void {
+    if (folderSashDragging) {
+      folderSashDragging = false;
+      document.body.style.cursor = '';
+      saveFolderWidth(folderWidth);
+      requestAnimationFrame(() => editorComp?.requestMeasure());
+      return;
+    }
     if (tocSashDragging) {
       tocSashDragging = false;
       document.body.style.cursor = '';
@@ -1045,6 +1476,29 @@
     if (!sashDragging) return;
     sashDragging = false;
     document.body.style.cursor = '';
+  }
+
+  function handleFolderSashKeydown(ev: KeyboardEvent): void {
+    if (ev.key === 'ArrowLeft') {
+      ev.preventDefault();
+      folderWidth = clampFolderWidth(effectiveFolderWidth - 16);
+      saveFolderWidth(folderWidth);
+      requestAnimationFrame(() => editorComp?.requestMeasure());
+    } else if (ev.key === 'ArrowRight') {
+      ev.preventDefault();
+      folderWidth = clampFolderWidth(effectiveFolderWidth + 16);
+      saveFolderWidth(folderWidth);
+      requestAnimationFrame(() => editorComp?.requestMeasure());
+    } else if (ev.key === 'Home') {
+      ev.preventDefault();
+      resetFolderWidth();
+    }
+  }
+
+  function resetFolderWidth(): void {
+    folderWidth = clampFolderWidth(DEFAULT_FOLDER_WIDTH);
+    saveFolderWidth(folderWidth);
+    requestAnimationFrame(() => editorComp?.requestMeasure());
   }
 
   function handleSashKeydown(ev: KeyboardEvent): void {
@@ -1123,7 +1577,19 @@
     }
 
     const mod = ev.metaKey || ev.ctrlKey;
+    if (mod && ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'o') {
+      ev.preventDefault();
+      void openFolder();
+      return;
+    }
     if (mod && !ev.altKey) {
+      if (!ev.shiftKey && ev.key.toLowerCase() === 'b') {
+        if (folderActive) {
+          ev.preventDefault();
+          toggleFolderSidebar('keydown');
+        }
+        return;
+      }
       if (ev.shiftKey && (ev.code === 'BracketLeft' || ev.key === '[' || ev.key === '{')) {
         ev.preventDefault();
         cycleTab(-1, 'keydown');
@@ -1328,6 +1794,8 @@
     themes = boot.themes;
     fileAssoc = boot.fileAssoc;
     tabs = boot.tabs;
+    folderTree = boot.folder ?? null;
+    folderSidebarOpen = Boolean(boot.folder);
 
     applyTypographyAndWidth(settings);
     await applyActiveTheme(settings.theme);
@@ -1340,6 +1808,10 @@
     unsubEvents = bridge.subscribeEvents({
       onOpenFile(doc) {
         openOrFocusTab(doc, true);
+      },
+      onOpenFolder(tree) {
+        const prevRoot = folderTree?.rootPath ?? null;
+        void runWithDepartingGuard('switch', { type: 'open-folder-tree', tree }, prevRoot);
       },
       onRecentFiles(files) {
         recentFiles = files;
@@ -1371,6 +1843,7 @@
   });
 
   onDestroy(() => {
+    cancelAllAutoSaveTimers();
     if (dropNoticeTimer) clearTimeout(dropNoticeTimer);
     window.removeEventListener('mousemove', handleWindowMouseMove);
     window.removeEventListener('mouseup', handleWindowMouseUp);
@@ -1396,6 +1869,8 @@
   <TopBar
     singleTab={!hasTabBar ? activeTab : null}
     {hasTabBar}
+    {folderActive}
+    {folderSidebarOpen}
     mode={effectiveMode}
     {isPlainText}
     {tocOpen}
@@ -1412,6 +1887,8 @@
     onCloseTab={(id) => void requestCloseTab(id)}
     onNewTab={() => void createNewTab()}
     onOpenFile={() => void openFile()}
+    onOpenFolder={() => void openFolder()}
+    onToggleFolderSidebar={() => toggleFolderSidebar('ui')}
     onToggleRecent={toggleRecentMenu}
     onSetMode={setMode}
     onToggleToc={() => {
@@ -1476,6 +1953,38 @@
   />
 
   <div bind:this={workspaceEl} bind:clientWidth={workspaceWidth} class="workspace">
+    <FolderRail
+      open={folderActive && folderSidebarOpen}
+      tree={folderTree}
+      activeFilePath={activeTab?.path ?? ''}
+      activeDirty={Boolean(activeTab?.dirty)}
+      width={effectiveFolderWidth}
+      resizing={folderSashDragging}
+      onSelectFile={(path) => void requestOpenFolderFile(path)}
+      onRefresh={() => void refreshFolderTree()}
+      onCloseFolder={() => void closeFolderProject()}
+    />
+
+    {#if folderActive && folderSidebarOpen}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div
+        class="folder-sash"
+        class:is-dragging={folderSashDragging}
+        id="folder-sash"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize project folder sidebar"
+        aria-valuemin={MIN_FOLDER_WIDTH}
+        aria-valuemax={MAX_FOLDER_WIDTH}
+        aria-valuenow={effectiveFolderWidth}
+        tabindex="0"
+        onmousedown={startFolderSashDrag}
+        onkeydown={handleFolderSashKeydown}
+        ondblclick={resetFolderWidth}
+      ></div>
+    {/if}
+
     <TocRail
       open={tocOpen && !isPlainText}
       items={activeToc}
@@ -1512,63 +2021,78 @@
       data-mode={effectiveMode}
       data-plaintext={isPlainText ? 'true' : 'false'}
     >
-      <FindBar
-        bind:this={findBarComp}
-        open={findOpen}
-        query={findQuery}
-        activeIdx={findActiveIdx}
-        total={findTotal}
-        onQueryChange={(q) => {
-          findQuery = q;
-          void runFind(0);
-        }}
-        onPrev={() => void runFind(findActiveIdx - 1)}
-        onNext={() => void runFind(findActiveIdx + 1)}
-        onClose={closeFind}
-      />
+      {#if folderActive && !activeTab}
+        <div class="empty-stage" id="folder-empty-stage">
+          <div class="empty-stage-card">
+            <div class="empty-stage-title">{folderTree?.name ?? 'Project Folder'}</div>
+            <div class="empty-stage-desc">
+              {#if folderTree && folderTree.fileCount === 0}
+                This folder contains no Markdown or plain-text files yet.
+              {:else}
+                Select a file from the folder sidebar to open it in the editor and preview.
+              {/if}
+            </div>
+          </div>
+        </div>
+      {:else}
+        <FindBar
+          bind:this={findBarComp}
+          open={findOpen}
+          query={findQuery}
+          activeIdx={findActiveIdx}
+          total={findTotal}
+          onQueryChange={(q) => {
+            findQuery = q;
+            void runFind(0);
+          }}
+          onPrev={() => void runFind(findActiveIdx - 1)}
+          onNext={() => void runFind(findActiveIdx + 1)}
+          onClose={closeFind}
+        />
 
-      <EditorPane
-        bind:this={editorComp}
-        tabId={activeTab?.id ?? ''}
-        content={activeTab?.content ?? ''}
-        kind={activeTab?.kind ?? 'markdown'}
-        lineNumbers={settings.lineNumbers}
-        lineWrap={settings.lineWrap}
-        flexStyle={editorFlexStyle}
-        onChange={handleEditorChange}
-        onScroll={handleEditorScroll}
-      />
+        <EditorPane
+          bind:this={editorComp}
+          tabId={activeTab?.id ?? ''}
+          content={activeTab?.content ?? ''}
+          kind={activeTab?.kind ?? 'markdown'}
+          lineNumbers={settings.lineNumbers}
+          lineWrap={settings.lineWrap}
+          flexStyle={editorFlexStyle}
+          onChange={handleEditorChange}
+          onScroll={handleEditorScroll}
+        />
 
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <div
-        class="split-sash"
-        class:is-dragging={sashDragging}
-        id="split-sash"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize editor and preview"
-        tabindex="0"
-        onmousedown={startSashDrag}
-        onkeydown={handleSashKeydown}
-      ></div>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div
+          class="split-sash"
+          class:is-dragging={sashDragging}
+          id="split-sash"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize editor and preview"
+          tabindex="0"
+          onmousedown={startSashDrag}
+          onkeydown={handleSashKeydown}
+        ></div>
 
-      <PreviewPane
-        bind:this={previewComp}
-        tabId={activeTab?.id ?? ''}
-        renderResult={activeRender}
-        mathEnabled={settings.math}
-        mermaidEnabled={settings.mermaid}
-        {themeVersion}
-        {isDark}
-        flexStyle={previewFlexStyle}
-        onActiveHeadingChange={(id) => (activeHeadingId = id)}
-        onScroll={handlePreviewScroll}
-        onOpenExternalUrl={(url) => void bridge.openExternalUrl(url)}
-        onOpenImage={(images, index) => {
-          lightbox = { images, index };
-        }}
-      />
+        <PreviewPane
+          bind:this={previewComp}
+          tabId={activeTab?.id ?? ''}
+          renderResult={activeRender}
+          mathEnabled={settings.math}
+          mermaidEnabled={settings.mermaid}
+          {themeVersion}
+          {isDark}
+          flexStyle={previewFlexStyle}
+          onActiveHeadingChange={(id) => (activeHeadingId = id)}
+          onScroll={handlePreviewScroll}
+          onOpenExternalUrl={(url) => void bridge.openExternalUrl(url)}
+          onOpenImage={(images, index) => {
+            lightbox = { images, index };
+          }}
+        />
+      {/if}
     </main>
   </div>
 

@@ -4,6 +4,8 @@
   interface Props {
     singleTab: TabDocument | null;
     hasTabBar: boolean;
+    folderActive: boolean;
+    folderSidebarOpen: boolean;
     mode: ViewMode;
     isPlainText: boolean;
     tocOpen: boolean;
@@ -20,6 +22,8 @@
     onCloseTab: (id: string) => void;
     onNewTab: () => void;
     onOpenFile: () => void;
+    onOpenFolder: () => void;
+    onToggleFolderSidebar: () => void;
     onToggleRecent: () => void;
     onSetMode: (mode: ViewMode) => void;
     onToggleToc: () => void;
@@ -35,6 +39,8 @@
   let {
     singleTab,
     hasTabBar,
+    folderActive,
+    folderSidebarOpen,
     mode,
     isPlainText,
     tocOpen,
@@ -51,6 +57,8 @@
     onCloseTab,
     onNewTab,
     onOpenFile,
+    onOpenFolder,
+    onToggleFolderSidebar,
     onToggleRecent,
     onSetMode,
     onToggleToc,
@@ -72,7 +80,7 @@
     </span>
     <span class="topbar-sep" aria-hidden="true"></span>
 
-    {#if !hasTabBar && singleTab}
+    {#if !hasTabBar && singleTab && (!folderActive || !folderSidebarOpen)}
       <div class="single-doc-pill" title={singleTab.path || singleTab.title}>
         {#if singleTab.dirty}
           <span class="tab-dirty" aria-label="Unsaved changes"></span>
@@ -112,6 +120,16 @@
       onclick={onOpenFile}
     >
       Open&hellip;
+    </button>
+    <button
+      type="button"
+      class="tab-action-btn"
+      class:is-active={folderActive && folderSidebarOpen}
+      id="btn-open-folder"
+      title="Open folder workspace (⌘/Ctrl+Alt+O)"
+      onclick={onOpenFolder}
+    >
+      Folder&hellip;
     </button>
     <button
       type="button"
@@ -171,6 +189,22 @@
     {/if}
 
     <div class="icon-group">
+      {#if folderActive}
+        <button
+          type="button"
+          class="icon-btn"
+          class:is-active={folderSidebarOpen}
+          id="btn-folder-sidebar"
+          aria-pressed={folderSidebarOpen}
+          title="Toggle folder sidebar (⌘/Ctrl+B)"
+          aria-label="Toggle folder sidebar"
+          onclick={onToggleFolderSidebar}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7v11a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-7l-2-2H5a2 2 0 0 0-2 2z" />
+          </svg>
+        </button>
+      {/if}
       {#if !isPlainText}
         <button
           type="button"
