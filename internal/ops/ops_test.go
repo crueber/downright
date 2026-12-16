@@ -483,3 +483,108 @@ func TestPlainTextAndUnsupportedFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceOpenMostRecentMarkdown(t *testing.T) {
+	root := t.TempDir()
+	cfgPath := filepath.Join(root, "config.toml")
+	recentPath := filepath.Join(root, "recent.json")
+	themesDir := filepath.Join(root, "themes")
+	recDir := filepath.Join(root, "recovery")
+
+	newSvc := func() *Service {
+		svc, err := NewService(ServiceOptions{
+			ConfigPath:  cfgPath,
+			RecentPath:  recentPath,
+			ThemesDir:   themesDir,
+			RecoveryDir: recDir,
+			SkipRestart: true,
+		})
+		if err != nil {
+			t.Fatalf("NewService: %v", err)
+		}
+		t.Cleanup(func() { _ = svc.Close() })
+		return svc
+	}
+
+	svc0 := newSvc()
+	if view, ok := svc0.OpenMostRecentMarkdown(); ok || view.Document != nil {
+		t.Fatalf("expected (zero, false) when recent history is empty, got (%+v, %v)", view, ok)
+	}
+
+	olderPath := filepath.Join(root, "older.md")
+	newerPath := filepath.Join(root, "newer.md")
+	txtPath := filepath.Join(root, "notes.txt")
+	if err := os.WriteFile(olderPath, []byte("# Older\n\nEarlier doc.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newerPath, []byte("# Newer\n\nLatest markdown.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(txtPath, []byte("plain notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, p := range []string{olderPath, newerPath, txtPath} {
+		if _, err := svc0.OpenFile(p); err != nil {
+			t.Fatalf("OpenFile(%q): %v", p, err)
+		}
+	}
+
+	// Simulate app restart: skips newer non-markdown notes.txt, opens newer.md without reordering recent history.
+	svc1 := newSvc()
+	view1, ok := svc1.OpenMostRecentMarkdown()
+	if !ok || view1.Document == nil {
+		t.Fatal("expected OpenMostRecentMarkdown to succeed")
+	}
+	if view1.Document.Kind != doc.KindMarkdown || filepath.Base(view1.Document.Path) != "newer.md" || view1.Render.HTML == "" {
+		t.Fatalf("unexpected document opened: %+v html=%q", view1.Document, view1.Render.HTML)
+	}
+	rec1 := svc1.RecentFiles()
+	if len(rec1) != 3 || filepath.Base(rec1[0].Path) != "notes.txt" || filepath.Base(rec1[1].Path) != "newer.md" || filepath.Base(rec1[2].Path) != "older.md" {
+		t.Fatalf("OpenMostRecentMarkdown mutated RecentFiles order unexpectedly: %+v", rec1)
+	}
+
+	// Delete newer.md on disk -> skips missing newer.md and opens older.md, still leaving recent history intact.
+	if err := os.Remove(newerPath); err != nil {
+		t.Fatal(err)
+	}
+	svc2 := newSvc()
+	view2, ok := svc2.OpenMostRecentMarkdown()
+	if !ok || view2.Document == nil || filepath.Base(view2.Document.Path) != "older.md" {
+		t.Fatalf("expected fallback to older.md, got (%+v, %v)", view2, ok)
+	}
+	if rec2 := svc2.RecentFiles(); len(rec2) != 3 {
+		t.Fatalf("expected RecentFiles length 3 to stay unmutated, got %+v", rec2)
+	}
+
+	// Delete older.md as well -> returns (_, false).
+	if err := os.Remove(olderPath); err != nil {
+		t.Fatal(err)
+	}
+	svc3 := newSvc()
+	if view3, ok := svc3.OpenMostRecentMarkdown(); ok || view3.Document != nil {
+		t.Fatalf("expected (zero, false) when all recent markdown docs are missing, got (%+v, %v)", view3, ok)
+	}
+}
+
+func TestServiceActiveTheme(t *testing.T) {
+	svc, _ := newIsolatedService(t)
+	if got := svc.ActiveTheme(); got.ID != "alabaster" || got.Dark {
+		t.Fatalf("default ActiveTheme = %+v, want alabaster", got)
+	}
+	cfg := svc.GetConfig()
+	cfg.Theme = "charcoal"
+	if _, err := svc.UpdateConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.ActiveTheme(); got.ID != "charcoal" || !got.Dark || got.Tokens["--dr-bg"] != "#18181B" {
+		t.Fatalf("charcoal ActiveTheme = %+v", got)
+	}
+	cfg.Theme = "nonexistent-theme"
+	if _, err := svc.UpdateConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.ActiveTheme(); got.ID != "alabaster" {
+		t.Fatalf("unknown theme fallback = %+v, want alabaster", got)
+	}
+}

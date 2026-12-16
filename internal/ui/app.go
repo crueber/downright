@@ -19,6 +19,7 @@ import (
 	"github.com/crueber/downright/internal/config"
 	"github.com/crueber/downright/internal/doc"
 	"github.com/crueber/downright/internal/ops"
+	"github.com/crueber/downright/internal/theme"
 )
 
 // LaunchOptions configures GUI startup behavior.
@@ -80,8 +81,10 @@ func (c *closeCoordinator) shouldAllowQuit(hasDirty bool) bool {
 
 // RunGUI starts the Wails v3 desktop application over svc.
 func RunGUI(svc *ops.Service, opts LaunchOptions) error {
+	hasDesignatedDoc := opts.HasStdin
 	for _, p := range opts.Files {
 		if strings.TrimSpace(p) != "" {
+			hasDesignatedDoc = true
 			_, _ = svc.OpenFile(p)
 		}
 	}
@@ -94,6 +97,7 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 	}
 
 	appSvc := NewAppService(svc)
+	appSvc.SetSkipDefaultRecent(hasDesignatedDoc)
 	var winSeq atomic.Int64
 	guard := &closeCoordinator{}
 
@@ -144,6 +148,7 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 		n := winSeq.Add(1)
 		winName := fmt.Sprintf("downright-win-%d", n)
 		guard.registerWindow(winName)
+		bg, macAppearance, winTheme := windowThemeOptions(svc.ActiveTheme())
 		win := app.Window.NewWithOptions(application.WebviewWindowOptions{
 			Name:             winName,
 			Title:            "Downright",
@@ -151,8 +156,14 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 			Height:           820,
 			MinWidth:         480,
 			MinHeight:        480,
-			BackgroundColour: application.NewRGB(250, 248, 244),
-			EnableFileDrop:   true,
+			BackgroundColour: bg,
+			Mac: application.MacWindow{
+				Appearance: macAppearance,
+			},
+			Windows: application.WindowsWindow{
+				Theme: winTheme,
+			},
+			EnableFileDrop: true,
 		})
 		win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 			windowCount := len(app.Window.GetAll())
@@ -184,7 +195,6 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 				})
 			}
 		})
-		win.Show()
 	}
 
 	app = application.New(application.Options{
@@ -197,9 +207,15 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(frontend.Dist),
-			Middleware: SecurityMiddleware(svc, func() bool {
-				return svc.GetConfig().RemoteImages
-			}),
+			Middleware: SecurityMiddlewareWithTheme(
+				svc,
+				func() bool {
+					return svc.GetConfig().RemoteImages
+				},
+				func() (theme.Theme, config.Config) {
+					return svc.ActiveTheme(), svc.GetConfig()
+				},
+			),
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
@@ -333,6 +349,7 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 		if filePath == "" {
 			return
 		}
+		appSvc.SetSkipDefaultRecent(true)
 		if view, err := svc.OpenFile(filePath); err == nil && view.Document != nil {
 			app.Event.Emit("downright:open-file", appSvc.toTab(view.Document, view.Render))
 		} else if errors.Is(err, doc.ErrUnsupportedFileType) {
@@ -575,4 +592,24 @@ func populateRecentMenu(recentMenu *application.Menu, files []config.RecentFile,
 			onClear()
 		}
 	})
+}
+
+func windowThemeOptions(t theme.Theme) (bg application.RGBA, macAppearance application.MacAppearanceType, winTheme application.Theme) {
+	r, g, b, err := theme.ParseHexRGB(t.Tokens["--dr-bg"])
+	if err != nil {
+		if t.Dark {
+			r, g, b = 24, 24, 27
+		} else {
+			r, g, b = 250, 248, 244
+		}
+	}
+	bg = application.NewRGB(r, g, b)
+	if t.Dark {
+		macAppearance = application.NSAppearanceNameDarkAqua
+		winTheme = application.Dark
+	} else {
+		macAppearance = application.NSAppearanceNameAqua
+		winTheme = application.Light
+	}
+	return bg, macAppearance, winTheme
 }

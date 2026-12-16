@@ -594,6 +594,11 @@ func linearizeChannel(c uint8) float64 {
 	return math.Pow((srgb+0.055)/1.055, 2.4)
 }
 
+// ParseHexRGB parses a 3- or 6-digit hex color string into 8-bit RGB channels.
+func ParseHexRGB(hex string) (uint8, uint8, uint8, error) {
+	return parseHexColor(hex)
+}
+
 func parseHexColor(hex string) (uint8, uint8, uint8, error) {
 	s := strings.TrimSpace(hex)
 	s = strings.TrimPrefix(s, "#")

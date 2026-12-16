@@ -617,3 +617,35 @@ func TestClassifyAndOpenFileKinds(t *testing.T) {
 		t.Fatalf("SaveAs to .txt = (%+v, %v), want KindPlainText", reSaved, err)
 	}
 }
+
+func TestIsMarkdownPath(t *testing.T) {
+	truePaths := []string{
+		"notes.md",
+		"/tmp/SPEC.MARKDOWN",
+		"draft.mdown",
+		"doc.mkd",
+		"doc.mkdn",
+		"doc.mdwn",
+		"  spaced.md  ",
+	}
+	for _, p := range truePaths {
+		if !IsMarkdownPath(p) {
+			t.Fatalf("IsMarkdownPath(%q) = false, want true", p)
+		}
+	}
+
+	falsePaths := []string{
+		"notes.txt",
+		"notes.text",
+		"app.log",
+		"README",
+		"image.png",
+		"",
+		"   ",
+	}
+	for _, p := range falsePaths {
+		if IsMarkdownPath(p) {
+			t.Fatalf("IsMarkdownPath(%q) = true, want false", p)
+		}
+	}
+}

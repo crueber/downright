@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"html"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,11 +13,14 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/fstest"
 
+	"github.com/crueber/downright/frontend"
 	"github.com/crueber/downright/internal/config"
 	"github.com/crueber/downright/internal/doc"
 	"github.com/crueber/downright/internal/markdown"
 	"github.com/crueber/downright/internal/ops"
+	"github.com/crueber/downright/internal/theme"
 )
 
 func TestSecurityMiddleware_CSPAndAssetConfinement(t *testing.T) {
@@ -297,5 +301,146 @@ func TestFocusModeAndShortcutsCSS_GeometryAndPrint(t *testing.T) {
 		if !strings.Contains(printCSS, hidden) {
 			t.Fatalf("expected @media print to hide %s", hidden)
 		}
+	}
+}
+
+func TestSecurityMiddlewareWithTheme_InjectsInitialTheme(t *testing.T) {
+	baseHTML := `<!doctype html>
+<html lang="en" data-theme="alabaster" data-theme-mode="light" data-prose="serif" data-viewer-width="static" data-editor-width="static">
+<head><title>Downright</title></head>
+<body><div id="app"></div></body>
+</html>`
+	nextHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/assets/app.js" {
+			w.Header().Set("Content-Type", "application/javascript")
+			_, _ = w.Write([]byte("console.log('ok');"))
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(baseHTML))
+	})
+
+	activeTheme := theme.Theme{
+		ID:     "charcoal",
+		Name:   "Charcoal",
+		Dark:   true,
+		Source: theme.SourceBuiltin,
+		Tokens: map[string]string{
+			"--dr-bg":   "#18181B",
+			"--dr-text": "#EBEAE4",
+		},
+	}
+	cfg := config.Default()
+	cfg.Theme = "charcoal"
+	cfg.ProseFont = "sans"
+	cfg.ViewerWidth = "fluid"
+
+	handler := SecurityMiddlewareWithTheme(nil, nil, func() (theme.Theme, config.Config) {
+		return activeTheme, cfg
+	})(nextHandler)
+
+	// 1. Built-in Charcoal theme stamped into <html> + #dr-boot-theme
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d", rec.Code)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+	}
+	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "script-src 'self'") {
+		t.Fatalf("expected strict CSP header, got %q", rec.Header().Get("Content-Security-Policy"))
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`data-theme="charcoal"`,
+		`data-theme-mode="dark"`,
+		`data-prose="sans"`,
+		`data-viewer-width="fluid"`,
+		`<style id="dr-boot-theme">`,
+		`background:#18181B;color:#EBEAE4;color-scheme:dark`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected %q in rewritten HTML:\n%s", want, body)
+		}
+	}
+
+	// 2. Custom user theme injects safe tokens and strips unsafe CSS payloads
+	activeTheme = theme.Theme{
+		ID:     "midnight",
+		Dark:   true,
+		Source: theme.SourceUser,
+		Tokens: map[string]string{
+			"--dr-bg":     "#102030",
+			"--dr-text":   "#F0F4F8",
+			"--dr-accent": "</style><script>alert(1)</script>",
+			"--tok-kw":    "url(javascript:alert(1))",
+		},
+	}
+	recUser := httptest.NewRecorder()
+	handler.ServeHTTP(recUser, httptest.NewRequest(http.MethodGet, "/index.html", nil))
+	userBody := recUser.Body.String()
+	if !strings.Contains(userBody, `--dr-bg:#102030`) || !strings.Contains(userBody, `background:#102030`) {
+		t.Fatalf("expected custom user tokens in HTML:\n%s", userBody)
+	}
+	if strings.Contains(userBody, "<script>") || strings.Contains(userBody, "javascript:") {
+		t.Fatalf("unsafe token value leaked into boot HTML:\n%s", userBody)
+	}
+
+	// 3. Non-HTML assets bypass rewriting
+	recJS := httptest.NewRecorder()
+	handler.ServeHTTP(recJS, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
+	if recJS.Body.String() != "console.log('ok');" || strings.Contains(recJS.Body.String(), "dr-boot-theme") {
+		t.Fatalf("asset response altered: %q", recJS.Body.String())
+	}
+}
+
+func TestSecurityMiddlewareWithTheme_RealDistHTML(t *testing.T) {
+	cfg := config.Default()
+	cfg.Theme = "charcoal"
+	mw := SecurityMiddlewareWithTheme(
+		nil,
+		func() bool { return false },
+		func() (theme.Theme, config.Config) {
+			return theme.Theme{
+				ID:     "charcoal",
+				Dark:   true,
+				Source: theme.SourceBuiltin,
+				Tokens: map[string]string{
+					"--dr-bg":   "#18181B",
+					"--dr-text": "#EBEAE4",
+				},
+			}, cfg
+		},
+	)
+
+	assertCharcoalBootHTML := func(label string, h http.Handler) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET / on %s returned %d", label, rec.Code)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, `data-theme="charcoal"`) || !strings.Contains(body, `<style id="dr-boot-theme">:root{background:#18181B;`) {
+			t.Fatalf("expected rewritten charcoal boot theme on %s, got:\n%s", label, body)
+		}
+	}
+
+	rawHTML, err := os.ReadFile(filepath.Join("..", "..", "frontend", "index.html"))
+	if err != nil {
+		t.Fatalf("read frontend/index.html: %v", err)
+	}
+	assertCharcoalBootHTML(
+		"frontend/index.html",
+		mw(http.FileServer(http.FS(fstest.MapFS{"index.html": {Data: rawHTML}}))),
+	)
+
+	sub, err := fs.Sub(frontend.Dist, "dist")
+	if err != nil {
+		t.Fatalf("fs.Sub(frontend.Dist): %v", err)
+	}
+	if _, statErr := fs.Stat(sub, "index.html"); statErr == nil {
+		assertCharcoalBootHTML("frontend.Dist", mw(http.FileServer(http.FS(sub))))
 	}
 }

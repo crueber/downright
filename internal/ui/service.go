@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -106,14 +107,21 @@ type lifecycleCallbacks struct {
 
 // AppService exposes Downright's operation layer to the Wails v3 frontend.
 type AppService struct {
-	svc       *ops.Service
-	app       *application.App
-	callbacks lifecycleCallbacks
+	svc               *ops.Service
+	app               *application.App
+	callbacks         lifecycleCallbacks
+	skipDefaultRecent atomic.Bool
 }
 
 // NewAppService constructs an AppService backed by svc.
 func NewAppService(svc *ops.Service) *AppService {
 	return &AppService{svc: svc}
+}
+
+// SetSkipDefaultRecent controls whether startup falls back directly to Welcome.md instead
+// of opening the most recently opened Markdown file when no documents are currently open.
+func (s *AppService) SetSkipDefaultRecent(skip bool) {
+	s.skipDefaultRecent.Store(skip)
 }
 
 func (s *AppService) bindApp(app *application.App, callbacks lifecycleCallbacks) {
@@ -150,6 +158,11 @@ func (s *AppService) GetInitialState() InitialState {
 			r = s.svc.RenderMarkdown(d.ID, d.Content)
 		}
 		tabs = append(tabs, s.toTab(d, r))
+	}
+	if len(tabs) == 0 && !s.skipDefaultRecent.Load() {
+		if view, ok := s.svc.OpenMostRecentMarkdown(); ok && view.Document != nil {
+			tabs = append(tabs, s.toTab(view.Document, view.Render))
+		}
 	}
 	if len(tabs) == 0 {
 		if view, err := s.svc.OpenStdin("Welcome.md", welcomeMarkdown); err == nil && view.Document != nil {
@@ -543,12 +556,23 @@ func (s *AppService) ReloadDocument(id string) (*TabDocument, error) {
 // UpdateConfig merges partial JSON settings onto the active config and persists atomically.
 func (s *AppService) UpdateConfig(partial json.RawMessage) (config.Config, error) {
 	cur := s.svc.GetConfig()
+	prevTheme := cur.Theme
 	if len(partial) > 0 {
 		if err := json.Unmarshal(partial, &cur); err != nil {
 			return config.Config{}, err
 		}
 	}
-	return s.svc.UpdateConfig(cur)
+	updated, err := s.svc.UpdateConfig(cur)
+	if err != nil {
+		return config.Config{}, err
+	}
+	if updated.Theme != prevTheme && s.app != nil {
+		bg, _, _ := windowThemeOptions(s.svc.ActiveTheme())
+		for _, w := range s.app.Window.GetAll() {
+			w.SetBackgroundColour(bg)
+		}
+	}
+	return updated, nil
 }
 
 // GetTheme returns a built-in or user theme by ID.

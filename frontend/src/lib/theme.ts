@@ -102,6 +102,8 @@ export function applyTheme(themeId: string, themeDef?: ThemeInfo): boolean {
 
   root.setAttribute('data-theme', resolved.id);
   root.setAttribute('data-theme-mode', isDark ? 'dark' : 'light');
+  root.style.colorScheme = isDark ? 'dark' : 'light';
+  document.getElementById('dr-boot-theme')?.remove();
 
   if (!resolved.builtin && resolved.tokens) {
     for (const [key, rawVal] of Object.entries(resolved.tokens)) {

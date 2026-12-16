@@ -23,15 +23,27 @@ var ErrUnsupportedFileType = errors.New("unsupported file type")
 
 const maxClassifySampleBytes = 8192
 
+// IsMarkdownPath reports whether path has a recognized Markdown file extension.
+func IsMarkdownPath(path string) bool {
+	ext := strings.ToLower(filepath.Ext(filepath.Base(strings.TrimSpace(path))))
+	switch ext {
+	case ".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".mdwn":
+		return true
+	default:
+		return false
+	}
+}
+
 // ClassifyFile determines whether path + content represent a Markdown file, a plain-text file,
 // or an unsupported file type.
 func ClassifyFile(path string, content []byte) (DocumentKind, error) {
+	if IsMarkdownPath(path) {
+		return KindMarkdown, nil
+	}
 	base := filepath.Base(path)
 	ext := strings.ToLower(filepath.Ext(base))
 
 	switch ext {
-	case ".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".mdwn":
-		return KindMarkdown, nil
 	case ".txt", ".text", ".log":
 		if !isPlainTextSample(content) {
 			return "", fmt.Errorf("%w: %s", ErrUnsupportedFileType, base)

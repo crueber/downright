@@ -183,12 +183,35 @@ func (s *Service) Bootstrap() BootstrapState {
 
 // OpenFile opens a Markdown file from disk, renders it, and caches its AST blocks.
 func (s *Service) OpenFile(path string) (DocumentView, error) {
+	return s.openFile(path, true)
+}
+
+func (s *Service) openFile(path string, recordRecent bool) (DocumentView, error) {
 	d, err := s.docs.OpenFile(path)
 	if err != nil {
 		return DocumentView{}, err
 	}
-	s.recordRecent(d.Path)
+	if recordRecent {
+		s.recordRecent(d.Path)
+	}
 	return s.renderAndCacheDoc(d), nil
+}
+
+// OpenMostRecentMarkdown opens the most recently opened Markdown document from
+// recent history that still exists and can be opened cleanly. Non-Markdown files
+// and missing/unreadable entries are skipped without mutating recent history or
+// performing extra disk writes during startup.
+func (s *Service) OpenMostRecentMarkdown() (DocumentView, bool) {
+	for _, item := range s.RecentFiles() {
+		if !doc.IsMarkdownPath(item.Path) {
+			continue
+		}
+		view, err := s.openFile(item.Path, false)
+		if err == nil && view.Document != nil && view.Document.Kind == doc.KindMarkdown {
+			return view, true
+		}
+	}
+	return DocumentView{}, false
 }
 
 // OpenStdin opens an in-memory document (e.g., piped from stdin).
@@ -597,6 +620,15 @@ func (s *Service) markdownOptionsFromConfig(docID string, cfg config.Config) mar
 		RawHTML:      cfg.RawHTML,
 		RemoteImages: cfg.RemoteImages,
 	}
+}
+
+// ActiveTheme returns the currently configured theme definition, falling back to
+// Alabaster if the configured theme ID no longer exists.
+func (s *Service) ActiveTheme() theme.Theme {
+	s.mu.RLock()
+	themeID := s.cfg.Theme
+	s.mu.RUnlock()
+	return s.resolveTheme(themeID)
 }
 
 func (s *Service) resolveTheme(id string) theme.Theme {

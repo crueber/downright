@@ -240,3 +240,19 @@ func TestThemesDir(t *testing.T) {
 		t.Fatalf("ThemesDir() = %q", d)
 	}
 }
+
+func TestParseHexRGB(t *testing.T) {
+	r, g, b, err := ParseHexRGB("#18181B")
+	if err != nil || r != 24 || g != 24 || b != 27 {
+		t.Fatalf("ParseHexRGB(#18181B) = (%d,%d,%d,%v), want (24,24,27,nil)", r, g, b, err)
+	}
+	r, g, b, err = ParseHexRGB(" #fff ")
+	if err != nil || r != 255 || g != 255 || b != 255 {
+		t.Fatalf("ParseHexRGB(#fff) = (%d,%d,%d,%v), want (255,255,255,nil)", r, g, b, err)
+	}
+	for _, bad := range []string{"", "#12", "#GGGGGG", "rgb(0,0,0)"} {
+		if _, _, _, err := ParseHexRGB(bad); err == nil {
+			t.Fatalf("ParseHexRGB(%q) expected error", bad)
+		}
+	}
+}

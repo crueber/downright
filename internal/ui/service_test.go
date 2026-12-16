@@ -11,6 +11,7 @@ import (
 	"github.com/crueber/downright/internal/config"
 	"github.com/crueber/downright/internal/doc"
 	"github.com/crueber/downright/internal/ops"
+	"github.com/crueber/downright/internal/theme"
 )
 
 func newTestAppService(t *testing.T) (*AppService, *ops.Service, string) {
@@ -403,5 +404,163 @@ func TestAppServiceExportHTMLDoesNotDirtyCleanDocument(t *testing.T) {
 	}
 	if dirty := appSvc.GetDirtyDocuments(); len(dirty) != 0 {
 		t.Fatalf("ExportHTML mutated dirty state unexpectedly: %+v", dirty)
+	}
+}
+
+func TestAppServiceGetInitialStateDefaultRecentMarkdown(t *testing.T) {
+	root := t.TempDir()
+	if canonical, err := filepath.EvalSymlinks(root); err == nil {
+		root = canonical
+	}
+	cfgPath := filepath.Join(root, "config.toml")
+	recentPath := filepath.Join(root, "recent.json")
+	themesDir := filepath.Join(root, "themes")
+	recDir := filepath.Join(root, "recovery")
+
+	newSession := func() (*AppService, *ops.Service) {
+		svc, err := ops.NewService(ops.ServiceOptions{
+			ConfigPath:  cfgPath,
+			RecentPath:  recentPath,
+			ThemesDir:   themesDir,
+			RecoveryDir: recDir,
+			SkipRestart: true,
+		})
+		if err != nil {
+			t.Fatalf("ops.NewService failed: %v", err)
+		}
+		t.Cleanup(func() { _ = svc.Close() })
+		return NewAppService(svc), svc
+	}
+
+	// 1. Fresh service with empty history opens Welcome.md
+	app0, _ := newSession()
+	state0 := app0.GetInitialState()
+	if len(state0.Tabs) != 1 || state0.Tabs[0].Title != "Welcome.md" || state0.ActiveTab != state0.Tabs[0].ID {
+		t.Fatalf("fresh GetInitialState tabs = %+v (active=%q), want Welcome.md", state0.Tabs, state0.ActiveTab)
+	}
+
+	// Seed recent history with alpha.md then notes.txt
+	alphaPath := filepath.Join(root, "alpha.md")
+	txtPath := filepath.Join(root, "notes.txt")
+	explicitPath := filepath.Join(root, "explicit.md")
+	if err := os.WriteFile(alphaPath, []byte("# Alpha Doc\n\nRemembered by default.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(txtPath, []byte("plain notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(explicitPath, []byte("# Explicit Doc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, seedSvc := newSession()
+	if _, err := seedSvc.OpenFile(alphaPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seedSvc.OpenFile(txtPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Restart with no designated doc -> reopens alpha.md (skipping notes.txt and Welcome.md)
+	app1, _ := newSession()
+	state1 := app1.GetInitialState()
+	if len(state1.Tabs) != 1 || state1.Tabs[0].Path != alphaPath || state1.ActiveTab != state1.Tabs[0].ID ||
+		state1.Tabs[0].LastRender == nil || state1.Tabs[0].LastRender.HTML == "" {
+		t.Fatalf("expected alpha.md to open by default, got tabs=%+v active=%q", state1.Tabs, state1.ActiveTab)
+	}
+
+	// 3. Explicit doc opened before GetInitialState -> returns only explicit.md, not alpha.md
+	app2, svc2 := newSession()
+	if _, err := svc2.OpenFile(explicitPath); err != nil {
+		t.Fatal(err)
+	}
+	state2 := app2.GetInitialState()
+	if len(state2.Tabs) != 1 || state2.Tabs[0].Path != explicitPath {
+		t.Fatalf("expected only explicit.md when designated, got %+v", state2.Tabs)
+	}
+
+	// Re-seed recent list back to alpha.md -> notes.txt so explicit.md isn't top recent for checks 4 & 5
+	_, reseedSvc := newSession()
+	if _, err := reseedSvc.OpenFile(alphaPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reseedSvc.OpenFile(txtPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. SetSkipDefaultRecent(true) suppresses auto-reopen and falls back to Welcome.md
+	app3, _ := newSession()
+	app3.SetSkipDefaultRecent(true)
+	state3 := app3.GetInitialState()
+	if len(state3.Tabs) != 1 || state3.Tabs[0].Title != "Welcome.md" {
+		t.Fatalf("SetSkipDefaultRecent(true) expected Welcome.md, got %+v", state3.Tabs)
+	}
+
+	// 5. Recent markdown deleted -> skips missing alpha.md and opens remaining valid markdown (explicit.md),
+	// then deleting all remaining recent markdown files falls back cleanly to Welcome.md without mutating recent history.
+	if err := os.Remove(alphaPath); err != nil {
+		t.Fatal(err)
+	}
+	app4, _ := newSession()
+	state4 := app4.GetInitialState()
+	if len(state4.Tabs) != 1 || state4.Tabs[0].Path != explicitPath {
+		t.Fatalf("expected fallback to remaining recent markdown explicit.md, got %+v", state4.Tabs)
+	}
+
+	if err := os.Remove(explicitPath); err != nil {
+		t.Fatal(err)
+	}
+	app5, svc5 := newSession()
+	state5 := app5.GetInitialState()
+	if len(state5.Tabs) != 1 || state5.Tabs[0].Title != "Welcome.md" {
+		t.Fatalf("all recent markdown missing expected Welcome.md fallback, got %+v", state5.Tabs)
+	}
+	if gotRecent := svc5.RecentFiles(); len(gotRecent) != 3 {
+		t.Fatalf("expected RecentFiles preserved (len 3), got %+v", gotRecent)
+	}
+}
+
+func TestWindowThemeOptions(t *testing.T) {
+	bg, macApp, winTheme := windowThemeOptions(theme.Theme{
+		ID:     "charcoal",
+		Dark:   true,
+		Tokens: map[string]string{"--dr-bg": "#18181B"},
+	})
+	if bg != (application.RGBA{Red: 24, Green: 24, Blue: 27, Alpha: 255}) ||
+		macApp != application.NSAppearanceNameDarkAqua ||
+		winTheme != application.Dark {
+		t.Fatalf("charcoal window options = (%+v, %q, %v)", bg, macApp, winTheme)
+	}
+
+	bgSepia, macSepia, winSepia := windowThemeOptions(theme.Theme{
+		ID:     "sepia",
+		Dark:   false,
+		Tokens: map[string]string{"--dr-bg": "#F4ECD8"},
+	})
+	if bgSepia != (application.RGBA{Red: 244, Green: 236, Blue: 216, Alpha: 255}) ||
+		macSepia != application.NSAppearanceNameAqua ||
+		winSepia != application.Light {
+		t.Fatalf("sepia window options = (%+v, %q, %v)", bgSepia, macSepia, winSepia)
+	}
+
+	bgCustom, macCustom, winCustom := windowThemeOptions(theme.Theme{
+		ID:     "midnight",
+		Dark:   true,
+		Tokens: map[string]string{"--dr-bg": "#102030"},
+	})
+	if bgCustom != (application.RGBA{Red: 16, Green: 32, Blue: 48, Alpha: 255}) ||
+		macCustom != application.NSAppearanceNameDarkAqua ||
+		winCustom != application.Dark {
+		t.Fatalf("custom dark window options = (%+v, %q, %v)", bgCustom, macCustom, winCustom)
+	}
+
+	bgFallback, macFallback, winFallback := windowThemeOptions(theme.Theme{
+		ID:   "broken-dark",
+		Dark: true,
+	})
+	if bgFallback != (application.RGBA{Red: 24, Green: 24, Blue: 27, Alpha: 255}) ||
+		macFallback != application.NSAppearanceNameDarkAqua ||
+		winFallback != application.Dark {
+		t.Fatalf("fallback dark window options = (%+v, %q, %v)", bgFallback, macFallback, winFallback)
 	}
 }

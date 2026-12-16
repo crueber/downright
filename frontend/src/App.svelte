@@ -55,10 +55,20 @@
   let findActiveIdx = $state(0);
   let findTotal = $state(0);
 
-  let settings = $state<MarkdownSettings>({ ...DEFAULT_SETTINGS });
+  const bootRoot = typeof document !== 'undefined' ? document.documentElement : null;
+  const bootThemeId = bootRoot?.getAttribute('data-theme') || DEFAULT_SETTINGS.theme;
+  const bootIsDark = bootRoot?.getAttribute('data-theme-mode') === 'dark';
+
+  let settings = $state<MarkdownSettings>({
+    ...DEFAULT_SETTINGS,
+    theme: bootThemeId,
+    proseFont: bootRoot?.getAttribute('data-prose') === 'sans' ? 'sans' : DEFAULT_SETTINGS.proseFont,
+    viewerWidth: bootRoot?.getAttribute('data-viewer-width') === 'fluid' ? 'fluid' : DEFAULT_SETTINGS.viewerWidth,
+    editorWidth: bootRoot?.getAttribute('data-editor-width') === 'fluid' ? 'fluid' : DEFAULT_SETTINGS.editorWidth
+  });
   let themes = $state<ThemeInfo[]>([...BUILTIN_THEMES]);
-  let isDark = $state(false);
-  let themeVersion = $state('alabaster:0');
+  let isDark = $state(bootIsDark);
+  let themeVersion = $state(`${bootThemeId}:0`);
   let themeApplySeq = 0;
 
   let fileAssoc = $state<FileAssocStatus>({

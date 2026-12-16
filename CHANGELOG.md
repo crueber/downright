@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-16
+
+### Added
+- **Default reopen of most recent Markdown document:** Automatically reopen the most recently opened Markdown file from history when launched without an explicit file or stdin argument, skipping plain-text and missing entries without mutating history and falling back to `Welcome.md`.
+
+### Fixed
+- **Eliminated white startup flash on dark and tinted themes:** Seed native window background color and OS appearance (`NSAppearanceNameDarkAqua`/`Aqua`, Windows `Dark`/`Light`) from the active theme, remove premature `win.Show()` before navigation finishes, inject theme tokens and `data-theme*` into the initial HTML response (`Cache-Control: no-store`), and sync native window background live on theme switches.
+
 ## [0.2.3] - 2026-12-16
 
 ### Added
