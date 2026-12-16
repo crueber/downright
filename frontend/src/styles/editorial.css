@@ -270,6 +270,15 @@ button, input, textarea {
   font-weight: 600;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
+.mode-pill-plaintext {
+  padding: 4px 11px;
+}
+.mode-plaintext-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dr-muted);
+  white-space: nowrap;
+}
 
 .icon-group {
   display: inline-flex;
@@ -1963,6 +1972,49 @@ mark.dr-find-hit-active {
 /* ==========================================================================
    Print Stylesheet
    ========================================================================== */
+/* Drag & Drop File Overlay */
+.drop-overlay {
+  position: fixed;
+  inset: calc(var(--topbar-h) + 10px) 14px 36px;
+  z-index: 70;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  border: 2px dashed var(--dr-accent);
+  border-radius: 14px;
+  background: var(--dr-backdrop);
+  backdrop-filter: blur(2px);
+  pointer-events: none;
+}
+.app-shell.file-drop-target-active .drop-overlay,
+.app-shell.is-drag-over .drop-overlay {
+  display: flex;
+}
+.drop-overlay-card {
+  max-width: 380px;
+  padding: 18px 24px;
+  border-radius: 12px;
+  background: var(--dr-surface-elevated);
+  border: 1px solid var(--dr-border);
+  box-shadow: var(--dr-shadow);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.drop-overlay-title {
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 650;
+  color: var(--dr-text);
+}
+.drop-overlay-sub {
+  font-size: 12.5px;
+  color: var(--dr-muted);
+  line-height: 1.45;
+}
+
 @media print {
   html, body, .app-shell, .workspace, .stage, .preview-pane {
     height: auto !important;
@@ -1970,7 +2022,7 @@ mark.dr-find-hit-active {
     background: #ffffff !important;
     color: #000000 !important;
   }
-  .topbar, .toc-rail, .editor-pane, .split-sash, .statusbar, .find-bar, .theme-popover, .recent-popover, .modal-backdrop, .editorial-banner {
+  .topbar, .toc-rail, .editor-pane, .split-sash, .statusbar, .find-bar, .theme-popover, .recent-popover, .modal-backdrop, .editorial-banner, .drop-overlay {
     display: none !important;
   }
   .preview-pane {

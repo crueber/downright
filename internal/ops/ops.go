@@ -209,12 +209,22 @@ func (s *Service) LoadStressDocument() (DocumentView, error) {
 	return s.renderAndCacheDoc(d), nil
 }
 
-// UpdateDocument updates a document's content, re-renders Markdown, and computes
-// minimal block patches against the previously cached render.
+// UpdateDocument updates a document's content, re-renders Markdown (or updates stats for plain text),
+// and computes minimal block patches against the previously cached render.
 func (s *Service) UpdateDocument(docID, content string) (UpdateResult, error) {
 	d, err := s.docs.UpdateContent(docID, content)
 	if err != nil {
 		return UpdateResult{}, err
+	}
+
+	if d.Kind == doc.KindPlainText {
+		s.mu.Lock()
+		delete(s.blocks, docID)
+		s.mu.Unlock()
+		return UpdateResult{
+			Document: d,
+			Render:   PlainTextRenderResult(d.Content),
+		}, nil
 	}
 
 	opts := s.markdownOptions(docID)
@@ -516,7 +526,45 @@ func (s *Service) Close() error {
 	return nil
 }
 
+// PlainTextRenderResult builds an empty-HTML RenderResult with line, word, byte, and read-time stats.
+func PlainTextRenderResult(content string) markdown.RenderResult {
+	lines := 1
+	if content == "" {
+		lines = 0
+	} else {
+		lines = strings.Count(content, "\n") + 1
+		if strings.HasSuffix(content, "\n") && len(content) > 0 {
+			lines--
+		}
+	}
+	words := len(strings.Fields(content))
+	readMinutes := (words + 199) / 200
+	if readMinutes < 1 {
+		readMinutes = 1
+	}
+	return markdown.RenderResult{
+		HTML: "",
+		TOC:  []markdown.TOCItem{},
+		Stats: markdown.Stats{
+			Lines:       lines,
+			Words:       words,
+			Bytes:       len(content),
+			Blocks:      0,
+			ReadMinutes: readMinutes,
+		},
+	}
+}
+
 func (s *Service) renderAndCacheDoc(d *doc.Document) DocumentView {
+	if d.Kind == doc.KindPlainText {
+		s.mu.Lock()
+		delete(s.blocks, d.ID)
+		s.mu.Unlock()
+		return DocumentView{
+			Document: d,
+			Render:   PlainTextRenderResult(d.Content),
+		}
+	}
 	res := markdown.Render(d.Content, s.markdownOptions(d.ID))
 	s.mu.Lock()
 	s.blocks[d.ID] = res.Blocks

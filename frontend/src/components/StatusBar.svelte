@@ -1,17 +1,21 @@
 <script lang="ts">
-  import type { DocStats, MarkdownSettings, ViewMode } from '../lib/types';
+  import type { DocStats, DocumentKind, MarkdownSettings, ViewMode } from '../lib/types';
 
   interface Props {
     path: string;
+    kind?: DocumentKind;
     stats: DocStats;
     parseMs: number;
     settings: MarkdownSettings;
     mode: ViewMode;
   }
 
-  let { path, stats, parseMs, settings, mode }: Props = $props();
+  let { path, kind = 'markdown', stats, parseMs, settings, mode }: Props = $props();
 
   const privacyLabel = $derived.by(() => {
+    if (kind === 'plaintext') {
+      return 'Plain Text';
+    }
     if (stats.remoteImagesBlocked > 0) {
       return `${stats.remoteImagesBlocked} remote img blocked`;
     }
@@ -39,11 +43,17 @@
   <div class="status-right">
     <span id="status-width">{widthLabel}</span>
     <span class="status-dot" aria-hidden="true">&middot;</span>
-    <span id="status-readtime">{stats.readMinutes} min read</span>
+    {#if kind === 'plaintext'}
+      <span id="status-lines">{stats.lines.toLocaleString()} lines</span>
+    {:else}
+      <span id="status-readtime">{stats.readMinutes} min read</span>
+    {/if}
     <span class="status-dot" aria-hidden="true">&middot;</span>
     <span id="status-words">{stats.words.toLocaleString()} words</span>
-    <span class="status-dot" aria-hidden="true">&middot;</span>
-    <span id="status-parse">{parseMs.toFixed(1)} ms parse</span>
+    {#if kind !== 'plaintext'}
+      <span class="status-dot" aria-hidden="true">&middot;</span>
+      <span id="status-parse">{parseMs.toFixed(1)} ms parse</span>
+    {/if}
     <span class="status-dot" aria-hidden="true">&middot;</span>
     <span class="offline-pill">
       <span class="offline-led" aria-hidden="true"></span>

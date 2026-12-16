@@ -26,9 +26,17 @@ type TabDocument struct {
 	ID         string                 `json:"id"`
 	Title      string                 `json:"title"`
 	Path       string                 `json:"path"`
+	Kind       doc.DocumentKind       `json:"kind"`
 	Dirty      bool                   `json:"dirty"`
 	Content    string                 `json:"content"`
 	LastRender *markdown.RenderResult `json:"lastRender,omitempty"`
+}
+
+// DropNoticePayload mirrors frontend/src/lib/types.ts DropNotice.
+type DropNoticePayload struct {
+	WindowName string   `json:"windowName"`
+	Message    string   `json:"message"`
+	Rejected   []string `json:"rejected,omitempty"`
 }
 
 // UIRenderResult mirrors frontend/src/lib/types.ts RenderResult.
@@ -54,11 +62,12 @@ type SearchResult struct {
 
 // SaveResult mirrors frontend/src/lib/types.ts SaveResult.
 type SaveResult struct {
-	ID      string `json:"id"`
-	Path    string `json:"path"`
-	Title   string `json:"title"`
-	Dirty   bool   `json:"dirty"`
-	SavedAt string `json:"savedAt"`
+	ID      string           `json:"id"`
+	Path    string           `json:"path"`
+	Title   string           `json:"title"`
+	Kind    doc.DocumentKind `json:"kind"`
+	Dirty   bool             `json:"dirty"`
+	SavedAt string           `json:"savedAt"`
 }
 
 // DirtyDocSummary describes an unsaved open document for close/quit confirmation.
@@ -114,10 +123,15 @@ func (s *AppService) bindApp(app *application.App, callbacks lifecycleCallbacks)
 
 func (s *AppService) toTab(d *doc.Document, render markdown.RenderResult) TabDocument {
 	r := render
+	kind := d.Kind
+	if kind == "" {
+		kind = doc.KindMarkdown
+	}
 	return TabDocument{
 		ID:         d.ID,
 		Title:      d.Title,
 		Path:       d.Path,
+		Kind:       kind,
 		Dirty:      d.Dirty,
 		Content:    d.Content,
 		LastRender: &r,
@@ -129,7 +143,12 @@ func (s *AppService) GetInitialState() InitialState {
 	boot := s.svc.Bootstrap()
 	tabs := make([]TabDocument, 0, len(boot.Documents))
 	for _, d := range boot.Documents {
-		r := s.svc.RenderMarkdown(d.ID, d.Content)
+		var r markdown.RenderResult
+		if d.Kind == doc.KindPlainText {
+			r = ops.PlainTextRenderResult(d.Content)
+		} else {
+			r = s.svc.RenderMarkdown(d.ID, d.Content)
+		}
 		tabs = append(tabs, s.toTab(d, r))
 	}
 	if len(tabs) == 0 {
@@ -208,6 +227,13 @@ func (s *AppService) RenderDocument(id, content string, settings config.Config, 
 			ParseMs:     res.ParseMs,
 		}, nil
 	}
+	if upd.Document != nil && upd.Document.Kind == doc.KindPlainText {
+		return UIRenderResult{
+			TOC:     []markdown.TOCItem{},
+			Stats:   upd.Render.Stats,
+			ParseMs: upd.Render.ParseMs,
+		}, nil
+	}
 	if upd.HadPrevBlocks && len(upd.Patches) <= 64 {
 		patches := upd.Patches
 		if patches == nil {
@@ -252,8 +278,8 @@ func (s *AppService) OpenFileDialog() (*TabDocument, error) {
 		return nil, nil
 	}
 	dlg := s.app.Dialog.OpenFile().
-		SetTitle("Open Markdown File").
-		AddFilter("Markdown Files", "*.md;*.markdown;*.mdown;*.mkd;*.txt").
+		SetTitle("Open Markdown or Text File").
+		AddFilter("Markdown & Plain Text", "*.md;*.markdown;*.mdown;*.mkd;*.mkdn;*.txt;*.text;*.log").
 		CanChooseFiles(true)
 	if win := s.app.Window.Current(); win != nil {
 		dlg.AttachToWindow(win)
@@ -264,10 +290,49 @@ func (s *AppService) OpenFileDialog() (*TabDocument, error) {
 	}
 	view, err := s.svc.OpenFile(path)
 	if err != nil {
+		if errors.Is(err, doc.ErrUnsupportedFileType) {
+			return nil, errors.New(FormatUnsupportedDropMessage([]string{filepath.Base(path)}))
+		}
 		return nil, err
 	}
 	tab := s.toTab(view.Document, view.Render)
 	return &tab, nil
+}
+
+// FormatUnsupportedDropMessage returns a concise explanation when one or more non-Markdown files are rejected.
+func FormatUnsupportedDropMessage(rejectedNames []string) string {
+	if len(rejectedNames) == 0 {
+		return ""
+	}
+	if len(rejectedNames) == 1 {
+		return fmt.Sprintf("Downright only opens Markdown (.md) and plain text (.txt) files — “%s” cannot be opened.", rejectedNames[0])
+	}
+	preview := rejectedNames
+	suffix := ""
+	if len(preview) > 3 {
+		preview = preview[:3]
+		suffix = ", …"
+	}
+	return fmt.Sprintf("Downright only opens Markdown (.md) and plain text (.txt) files — skipped %d unsupported files (%s%s).", len(rejectedNames), strings.Join(preview, ", "), suffix)
+}
+
+func handleDroppedFiles(svc *ops.Service, appSvc *AppService, paths []string) (opened []TabDocument, rejectedNames []string, notice string) {
+	for _, rawPath := range paths {
+		p := strings.TrimSpace(rawPath)
+		if p == "" {
+			continue
+		}
+		view, err := svc.OpenFile(p)
+		if err != nil {
+			rejectedNames = append(rejectedNames, filepath.Base(p))
+			continue
+		}
+		if view.Document != nil {
+			opened = append(opened, appSvc.toTab(view.Document, view.Render))
+		}
+	}
+	notice = FormatUnsupportedDropMessage(rejectedNames)
+	return opened, rejectedNames, notice
 }
 
 // GetRecentFiles returns up to the last 10 recently opened files in MRU order.
@@ -318,10 +383,15 @@ func (s *AppService) GetStressDocument() (TabDocument, error) {
 }
 
 func toSaveResult(saved *doc.Document) *SaveResult {
+	kind := saved.Kind
+	if kind == "" {
+		kind = doc.KindMarkdown
+	}
 	return &SaveResult{
 		ID:      saved.ID,
 		Path:    saved.Path,
 		Title:   saved.Title,
+		Kind:    kind,
 		Dirty:   saved.Dirty,
 		SavedAt: time.Now().Format(time.RFC3339),
 	}

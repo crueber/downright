@@ -5,6 +5,7 @@
     tabs: TabDocument[];
     activeTabId: string;
     mode: ViewMode;
+    isPlainText: boolean;
     tocOpen: boolean;
     findOpen: boolean;
     settingsOpen: boolean;
@@ -35,6 +36,7 @@
     tabs,
     activeTabId,
     mode,
+    isPlainText,
     tocOpen,
     findOpen,
     settingsOpen,
@@ -156,54 +158,62 @@
   </div>
 
   <div class="topbar-right">
-    <div class="mode-pill" role="group" aria-label="View mode">
-      <button
-        type="button"
-        class="mode-btn"
-        class:is-active={mode === 'viewer'}
-        id="mode-viewer"
-        title="Read mode (⌘/Ctrl+1)"
-        onclick={() => onSetMode('viewer')}
-      >
-        Read
-      </button>
-      <button
-        type="button"
-        class="mode-btn"
-        class:is-active={mode === 'split'}
-        id="mode-split"
-        title="Split mode (⌘/Ctrl+2)"
-        onclick={() => onSetMode('split')}
-      >
-        Split
-      </button>
-      <button
-        type="button"
-        class="mode-btn"
-        class:is-active={mode === 'editor'}
-        id="mode-editor"
-        title="Write mode (⌘/Ctrl+3)"
-        onclick={() => onSetMode('editor')}
-      >
-        Write
-      </button>
-    </div>
+    {#if isPlainText}
+      <div class="mode-pill mode-pill-plaintext" role="status" aria-label="Plain text editor mode">
+        <span class="mode-plaintext-label">Plain Text</span>
+      </div>
+    {:else}
+      <div class="mode-pill" role="group" aria-label="View mode">
+        <button
+          type="button"
+          class="mode-btn"
+          class:is-active={mode === 'viewer'}
+          id="mode-viewer"
+          title="Read mode (⌘/Ctrl+1)"
+          onclick={() => onSetMode('viewer')}
+        >
+          Read
+        </button>
+        <button
+          type="button"
+          class="mode-btn"
+          class:is-active={mode === 'split'}
+          id="mode-split"
+          title="Split mode (⌘/Ctrl+2)"
+          onclick={() => onSetMode('split')}
+        >
+          Split
+        </button>
+        <button
+          type="button"
+          class="mode-btn"
+          class:is-active={mode === 'editor'}
+          id="mode-editor"
+          title="Write mode (⌘/Ctrl+3)"
+          onclick={() => onSetMode('editor')}
+        >
+          Write
+        </button>
+      </div>
+    {/if}
 
     <div class="icon-group">
-      <button
-        type="button"
-        class="icon-btn"
-        id="btn-toc"
-        aria-pressed={tocOpen}
-        title="Toggle outline (⌘/Ctrl+\)"
-        aria-label="Toggle outline"
-        onclick={onToggleToc}
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-          <line x1="8" y1="6" x2="21" y2="6" /><line x1="8" y1="12" x2="21" y2="12" /><line x1="8" y1="18" x2="21" y2="18" />
-          <circle cx="4" cy="6" r="1" /><circle cx="4" cy="12" r="1" /><circle cx="4" cy="18" r="1" />
-        </svg>
-      </button>
+      {#if !isPlainText}
+        <button
+          type="button"
+          class="icon-btn"
+          id="btn-toc"
+          aria-pressed={tocOpen}
+          title="Toggle outline (⌘/Ctrl+\)"
+          aria-label="Toggle outline"
+          onclick={onToggleToc}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <line x1="8" y1="6" x2="21" y2="6" /><line x1="8" y1="12" x2="21" y2="12" /><line x1="8" y1="18" x2="21" y2="18" />
+            <circle cx="4" cy="6" r="1" /><circle cx="4" cy="12" r="1" /><circle cx="4" cy="18" r="1" />
+          </svg>
+        </button>
+      {/if}
 
       <button
         type="button"
@@ -253,18 +263,20 @@
         <span>{activeTheme.shortName}</span>
       </button>
 
-      <button
-        type="button"
-        class="icon-btn"
-        id="btn-export"
-        title="Export standalone HTML"
-        aria-label="Export standalone HTML"
-        onclick={onExportHtml}
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
-        </svg>
-      </button>
+      {#if !isPlainText}
+        <button
+          type="button"
+          class="icon-btn"
+          id="btn-export"
+          title="Export standalone HTML"
+          aria-label="Export standalone HTML"
+          onclick={onExportHtml}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+        </button>
+      {/if}
 
       <button
         type="button"

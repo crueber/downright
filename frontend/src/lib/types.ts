@@ -1,4 +1,5 @@
 export type ViewMode = 'viewer' | 'split' | 'editor';
+export type DocumentKind = 'markdown' | 'plaintext';
 export type WidthMode = 'static' | 'fluid';
 export type ProseFont = 'serif' | 'sans';
 export type RawHtmlMode = 'escaped' | 'sanitized';
@@ -88,6 +89,7 @@ export interface TabDocument {
   id: string;
   title: string;
   path: string;
+  kind?: DocumentKind;
   dirty: boolean;
   content: string;
   externalModified?: boolean;
@@ -145,8 +147,15 @@ export interface SaveResult {
   id: string;
   path: string;
   title: string;
+  kind?: DocumentKind;
   dirty: boolean;
   savedAt: string;
+}
+
+export interface DropNotice {
+  windowName?: string;
+  message: string;
+  rejected?: string[];
 }
 
 export interface DirtyDocSummary {

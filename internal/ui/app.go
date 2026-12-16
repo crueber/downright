@@ -17,6 +17,7 @@ import (
 	"github.com/crueber/downright/assets/brand"
 	"github.com/crueber/downright/frontend"
 	"github.com/crueber/downright/internal/config"
+	"github.com/crueber/downright/internal/doc"
 	"github.com/crueber/downright/internal/ops"
 )
 
@@ -151,6 +152,7 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 			MinWidth:         480,
 			MinHeight:        480,
 			BackgroundColour: application.NewRGB(250, 248, 244),
+			EnableFileDrop:   true,
 		})
 		win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 			windowCount := len(app.Window.GetAll())
@@ -159,6 +161,28 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 			}
 			e.Cancel()
 			promptCloseInWindow("window", win)
+		})
+		win.OnWindowEvent(events.Common.WindowFilesDropped, func(ev *application.WindowEvent) {
+			if ev == nil {
+				return
+			}
+			dropped := ev.Context().DroppedFiles()
+			if len(dropped) == 0 {
+				return
+			}
+			opened, rejected, notice := handleDroppedFiles(svc, appSvc, dropped)
+			win.Show()
+			win.Focus()
+			for _, tab := range opened {
+				app.Event.Emit("downright:open-file", tab)
+			}
+			if notice != "" {
+				app.Event.Emit("downright:drop-notice", DropNoticePayload{
+					WindowName: winName,
+					Message:    notice,
+					Rejected:   rejected,
+				})
+			}
 		})
 		win.Show()
 	}
@@ -213,6 +237,17 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 					}
 					if view, err := svc.OpenFile(resolved); err == nil && view.Document != nil {
 						app.Event.Emit("downright:open-file", appSvc.toTab(view.Document, view.Render))
+					} else if errors.Is(err, doc.ErrUnsupportedFileType) {
+						targetWin := ""
+						if cur := app.Window.Current(); cur != nil {
+							targetWin = cur.Name()
+						}
+						base := filepath.Base(resolved)
+						app.Event.Emit("downright:drop-notice", DropNoticePayload{
+							WindowName: targetWin,
+							Message:    FormatUnsupportedDropMessage([]string{base}),
+							Rejected:   []string{base},
+						})
 					}
 				}
 			},
@@ -295,6 +330,21 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 		}
 		if view, err := svc.OpenFile(filePath); err == nil && view.Document != nil {
 			app.Event.Emit("downright:open-file", appSvc.toTab(view.Document, view.Render))
+		} else if errors.Is(err, doc.ErrUnsupportedFileType) {
+			targetWin := ""
+			if w := resolveTargetWindow("", nil); w != nil {
+				w.Show()
+				w.Focus()
+				targetWin = w.Name()
+			} else {
+				openNewWindow()
+			}
+			base := filepath.Base(filePath)
+			app.Event.Emit("downright:drop-notice", DropNoticePayload{
+				WindowName: targetWin,
+				Message:    FormatUnsupportedDropMessage([]string{base}),
+				Rejected:   []string{base},
+			})
 		}
 	})
 

@@ -13,10 +13,12 @@
   import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
   import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
   import { tags } from '@lezer/highlight';
+  import type { DocumentKind } from '../lib/types';
 
   interface Props {
     tabId: string;
     content: string;
+    kind?: DocumentKind;
     lineNumbers: boolean;
     lineWrap: boolean;
     flexStyle?: string;
@@ -30,13 +32,23 @@
     }) => void;
   }
 
-  let { tabId, content, lineNumbers, lineWrap, flexStyle = '', onChange, onScroll }: Props = $props();
+  let {
+    tabId,
+    content,
+    kind = 'markdown',
+    lineNumbers,
+    lineWrap,
+    flexStyle = '',
+    onChange,
+    onScroll
+  }: Props = $props();
 
   let hostEl: HTMLDivElement | undefined = $state();
   let view: EditorView | undefined;
 
   const lineNumbersComp = new Compartment();
   const lineWrapComp = new Compartment();
+  const languageComp = new Compartment();
   const tabStates = new Map<string, EditorState>();
 
   let currentTabId = '';
@@ -84,16 +96,22 @@
     { tag: [tags.meta, tags.processingInstruction, tags.contentSeparator], color: 'var(--dr-muted)' }
   ]);
 
+  function languageExtensions(docKind: DocumentKind): Extension {
+    if (docKind === 'plaintext') {
+      return [];
+    }
+    return [markdown({ base: markdownLanguage }), syntaxHighlighting(editorialHighlight)];
+  }
+
   function buildExtensions(): Extension[] {
     return [
       lineNumbersComp.of(lineNumbers ? cmLineNumbers() : []),
       lineWrapComp.of(lineWrap ? EditorView.lineWrapping : []),
+      languageComp.of(languageExtensions(kind)),
       history(),
       drawSelection(),
       highlightActiveLine(),
       highlightActiveLineGutter(),
-      markdown({ base: markdownLanguage }),
-      syntaxHighlighting(editorialHighlight),
       keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
       EditorView.updateListener.of((update) => {
         if (!update.docChanged) return;
@@ -221,7 +239,8 @@
       view.dispatch({
         effects: [
           lineNumbersComp.reconfigure(lineNumbers ? cmLineNumbers() : []),
-          lineWrapComp.reconfigure(lineWrap ? EditorView.lineWrapping : [])
+          lineWrapComp.reconfigure(lineWrap ? EditorView.lineWrapping : []),
+          languageComp.reconfigure(languageExtensions(kind))
         ]
       });
       lastDispatchedContent = nextContent;
@@ -237,15 +256,17 @@
     }
   });
 
-  // React to live lineNumbers / lineWrap changes
+  // React to live lineNumbers / lineWrap / document kind changes
   $effect(() => {
     const showNumbers = lineNumbers;
     const wrap = lineWrap;
+    const docKind = kind;
     if (!view) return;
     view.dispatch({
       effects: [
         lineNumbersComp.reconfigure(showNumbers ? cmLineNumbers() : []),
-        lineWrapComp.reconfigure(wrap ? EditorView.lineWrapping : [])
+        lineWrapComp.reconfigure(wrap ? EditorView.lineWrapping : []),
+        languageComp.reconfigure(languageExtensions(docKind))
       ]
     });
   });

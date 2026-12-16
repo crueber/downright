@@ -553,3 +553,67 @@ func TestDirtyDocumentsTracking(t *testing.T) {
 		t.Fatalf("expected no dirty docs after closing d2, got %+v", mgr.DirtyDocuments())
 	}
 }
+
+func TestClassifyAndOpenFileKinds(t *testing.T) {
+	dir := t.TempDir()
+	mgr := NewManager("", nil)
+	defer mgr.CloseAll()
+
+	mdFile := filepath.Join(dir, "guide.MKD")
+	txtFile := filepath.Join(dir, "notes.txt")
+	logFile := filepath.Join(dir, "build.log")
+	plainNoExt := filepath.Join(dir, "LICENSE")
+	binNoExt := filepath.Join(dir, "blob")
+	imgFile := filepath.Join(dir, "diagram.png")
+	dotFile := filepath.Join(dir, ".DS_Store")
+	subDir := filepath.Join(dir, "folder")
+
+	if err := os.WriteFile(mdFile, []byte("# Markdown\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(txtFile, []byte("# Literal Plain Text\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logFile, []byte("2026-12-16 OK\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(plainNoExt, []byte("MIT License\nCopyright 2026\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binNoExt, []byte{0x7f, 'E', 'L', 'F', 0x00, 0x02}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(imgFile, []byte{0x89, 'P', 'N', 'G'}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dotFile, []byte("binary"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	dMD, err := mgr.OpenFile(mdFile)
+	if err != nil || dMD.Kind != KindMarkdown {
+		t.Fatalf("OpenFile(%q) = (%+v, %v), want KindMarkdown", mdFile, dMD, err)
+	}
+
+	for _, p := range []string{txtFile, logFile, plainNoExt} {
+		d, err := mgr.OpenFile(p)
+		if err != nil || d.Kind != KindPlainText {
+			t.Fatalf("OpenFile(%q) = (%+v, %v), want KindPlainText", p, d, err)
+		}
+	}
+
+	for _, bad := range []string{binNoExt, imgFile, dotFile, subDir} {
+		if d, err := mgr.OpenFile(bad); !errors.Is(err, ErrUnsupportedFileType) {
+			t.Fatalf("OpenFile(%q) = (%+v, %v), want ErrUnsupportedFileType", bad, d, err)
+		}
+	}
+
+	// SaveAs updating extension from .md -> .txt updates Document.Kind cleanly.
+	reSaved, err := mgr.SaveAs(dMD.ID, filepath.Join(dir, "converted.txt"))
+	if err != nil || reSaved.Kind != KindPlainText {
+		t.Fatalf("SaveAs to .txt = (%+v, %v), want KindPlainText", reSaved, err)
+	}
+}

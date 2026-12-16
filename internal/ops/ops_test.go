@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/crueber/downright/internal/config"
+	"github.com/crueber/downright/internal/doc"
 )
 
 func newIsolatedService(t *testing.T) (*Service, string) {
@@ -429,5 +431,55 @@ func TestRecentFilesLifecycle(t *testing.T) {
 	}
 	if callbackCount.Load() == 0 {
 		t.Fatal("expected OnRecentChanged callbacks to fire")
+	}
+}
+
+func TestPlainTextAndUnsupportedFiles(t *testing.T) {
+	svc, root := newIsolatedService(t)
+
+	txtPath := filepath.Join(root, "plain-notes.txt")
+	if err := os.WriteFile(txtPath, []byte("# Literal Heading\n\nSecond line.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	view, err := svc.OpenFile(txtPath)
+	if err != nil {
+		t.Fatalf("OpenFile(%q) failed: %v", txtPath, err)
+	}
+	if view.Document.Kind != doc.KindPlainText {
+		t.Fatalf("Document.Kind = %q, want %q", view.Document.Kind, doc.KindPlainText)
+	}
+	if view.Render.HTML != "" {
+		t.Fatalf("expected empty HTML for plain text file, got %q", view.Render.HTML)
+	}
+	if view.Render.Stats.Lines != 3 || view.Render.Stats.Words != 5 {
+		t.Fatalf("unexpected plain text stats: %+v", view.Render.Stats)
+	}
+
+	upd, err := svc.UpdateDocument(view.Document.ID, "# Still Literal\n**Not bold**\n")
+	if err != nil {
+		t.Fatalf("UpdateDocument plain text failed: %v", err)
+	}
+	if upd.Render.HTML != "" || !upd.Document.Dirty {
+		t.Fatalf("unexpected plain text update result: html=%q dirty=%v", upd.Render.HTML, upd.Document.Dirty)
+	}
+	matches, err := svc.Search(view.Document.ID, "Literal")
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("Search on plain text failed: matches=%+v err=%v", matches, err)
+	}
+	if _, err := svc.SaveDocument(view.Document.ID); err != nil {
+		t.Fatalf("SaveDocument plain text failed: %v", err)
+	}
+
+	badPath := filepath.Join(root, "photo.png")
+	if err := os.WriteFile(badPath, []byte{0x89, 'P', 'N', 'G'}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.OpenFile(badPath); !errors.Is(err, doc.ErrUnsupportedFileType) {
+		t.Fatalf("OpenFile(%q) err = %v, want ErrUnsupportedFileType", badPath, err)
+	}
+	for _, r := range svc.RecentFiles() {
+		if r.Path == badPath {
+			t.Fatalf("unsupported file %q should not be recorded in RecentFiles", badPath)
+		}
 	}
 }

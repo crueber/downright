@@ -11,6 +11,8 @@ import { BUILTIN_THEMES, DEFAULT_SETTINGS } from './theme';
 import type {
   BootstrapState,
   CloseConfirmRequest,
+  DocumentKind,
+  DropNotice,
   FileAssocStatus,
   MarkdownSettings,
   MenuActionType,
@@ -22,6 +24,92 @@ import type {
   ThemeInfo,
   UpdateStatus
 } from './types';
+
+const MARKDOWN_EXTS = new Set(['.md', '.markdown', '.mdown', '.mkd', '.mkdn', '.mdwn']);
+const PLAINTEXT_EXTS = new Set(['.txt', '.text', '.log']);
+
+function isPlainTextBytes(bytes: Uint8Array): boolean {
+  const truncated = bytes.length > 8192;
+  const sample = truncated ? bytes.subarray(0, 8192) : bytes;
+  let end = sample.length;
+  if (truncated && end > 0) {
+    // Strip partial UTF-8 sequence at boundary if any
+    let back = 0;
+    while (back < 3 && end - 1 - back >= 0 && (sample[end - 1 - back] & 0xc0) === 0x80) {
+      back++;
+    }
+    if (back < 3 && end - 1 - back >= 0) {
+      const lead = sample[end - 1 - back];
+      const expectedLen = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+      if (back + 1 < expectedLen) {
+        end -= back + 1;
+      }
+    }
+  }
+  const view = sample.subarray(0, end);
+  for (let i = 0; i < view.length; i++) {
+    const b = view[i];
+    if (b < 0x20 && b !== 9 && b !== 10 && b !== 13 && b !== 12 && b !== 11) {
+      return false;
+    }
+  }
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(view);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function classifyFileNameAndBytes(name: string, bytes: Uint8Array): DocumentKind | null {
+  const base = name.split(/[\\/]/).pop() ?? '';
+  if (!base || base === '.' || base === '..') return null;
+  const dot = base.lastIndexOf('.');
+  if (dot > 0) {
+    const ext = base.slice(dot).toLowerCase();
+    if (MARKDOWN_EXTS.has(ext)) return 'markdown';
+    if (PLAINTEXT_EXTS.has(ext)) return isPlainTextBytes(bytes) ? 'plaintext' : null;
+    return null;
+  }
+  if (dot === 0 || base.startsWith('.')) return null;
+  return isPlainTextBytes(bytes) ? 'plaintext' : null;
+}
+
+export function formatUnsupportedDropNotice(rejectedNames: string[]): string {
+  if (rejectedNames.length === 0) return '';
+  if (rejectedNames.length === 1) {
+    return `Downright only opens Markdown (.md) and plain text (.txt) files — “${rejectedNames[0]}” cannot be opened.`;
+  }
+  const preview = rejectedNames.slice(0, 3).join(', ');
+  const suffix = rejectedNames.length > 3 ? ', …' : '';
+  return `Downright only opens Markdown (.md) and plain text (.txt) files — skipped ${rejectedNames.length} unsupported files (${preview}${suffix}).`;
+}
+
+export function buildPlainTextRenderResult(content: string): RenderResult {
+  let lines = 0;
+  if (content.length > 0) {
+    lines = content.split('\n').length;
+    if (content.endsWith('\n')) lines = Math.max(1, lines - 1);
+  }
+  const words = content.trim() ? content.trim().split(/\s+/).length : 0;
+  return {
+    html: '',
+    chunks: [],
+    blocks: [],
+    toc: [],
+    stats: {
+      lines,
+      words,
+      bytes: new TextEncoder().encode(content).length,
+      blocks: 0,
+      readMinutes: Math.max(1, Math.ceil(words / 200)),
+      remoteImagesBlocked: 0,
+      hasMath: false,
+      hasMermaid: false
+    },
+    parseMs: 0
+  };
+}
 
 const SERVICE = 'github.com/crueber/downright/internal/ui.AppService';
 const CONFIG_STORAGE_KEY = 'downright.preview.config.v1';
@@ -207,6 +295,7 @@ export interface EventHandlers {
   onMenuAction?: (action: MenuActionType) => void;
   onConfirmClose?: (req: CloseConfirmRequest) => void;
   onRecentFiles?: (files: RecentFile[]) => void;
+  onDropNotice?: (notice: DropNotice) => void;
 }
 
 export const bridge = {
@@ -263,7 +352,8 @@ export const bridge = {
     id: string,
     content: string,
     settings: MarkdownSettings,
-    forceFull = false
+    forceFull = false,
+    kind: DocumentKind = 'markdown'
   ): Promise<RenderResult> {
     if (wailsActive) {
       try {
@@ -271,6 +361,9 @@ export const bridge = {
       } catch {
         // Fallback if backend unavailable
       }
+    }
+    if (kind === 'plaintext') {
+      return buildPlainTextRenderResult(content);
     }
     if (forceFull) {
       resetPreviewCache(id);
@@ -300,7 +393,7 @@ export const bridge = {
     return await new Promise<TabDocument | null>((resolve) => {
       const input = document.createElement('input');
       input.type = 'file';
-      input.accept = '.md,.markdown,.mdown,.mkd,.txt,text/markdown,text/plain';
+      input.accept = '.md,.markdown,.mdown,.mkd,.mkdn,.mdwn,.txt,.text,.log,text/markdown,text/plain';
       input.style.display = 'none';
       input.addEventListener('change', async () => {
         const file = input.files?.[0];
@@ -309,12 +402,19 @@ export const bridge = {
           resolve(null);
           return;
         }
-        const content = await file.text();
+        const buf = new Uint8Array(await file.arrayBuffer());
+        const kind = classifyFileNameAndBytes(file.name, buf);
+        if (!kind) {
+          resolve(null);
+          return;
+        }
+        const content = new TextDecoder('utf-8').decode(buf);
         addFallbackRecent(file.name, file.name);
         resolve({
           id: `tab-local-${Date.now()}`,
           title: file.name,
           path: file.name,
+          kind,
           dirty: false,
           content
         });
@@ -654,6 +754,18 @@ export const bridge = {
             if (Array.isArray(ev?.data)) {
               handlers.onRecentFiles?.(ev.data as RecentFile[]);
             }
+          })
+        );
+      }
+      if (handlers.onDropNotice) {
+        unsubs.push(
+          Events.On('downright:drop-notice', (ev) => {
+            const notice = ev?.data as DropNotice | undefined;
+            if (!notice) return;
+            if (notice.windowName && currentWindowName && notice.windowName !== currentWindowName) {
+              return;
+            }
+            handlers.onDropNotice?.(notice);
           })
         );
       }

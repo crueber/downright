@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/crueber/downright/internal/config"
+	"github.com/crueber/downright/internal/doc"
 	"github.com/crueber/downright/internal/ops"
 )
 
@@ -242,5 +243,48 @@ func TestFormatRecentMenuLabelsDisambiguatesDuplicates(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("label[%d] = %q, want %q (all=%+v)", i, got[i], want[i], got)
 		}
+	}
+}
+
+func TestHandleDroppedFilesAndMessages(t *testing.T) {
+	appSvc, svc, root := newTestAppService(t)
+
+	mdPath := filepath.Join(root, "guide.md")
+	txtPath := filepath.Join(root, "notes.txt")
+	pngPath := filepath.Join(root, "photo.png")
+	pdfPath := filepath.Join(root, "manual.pdf")
+	if err := os.WriteFile(mdPath, []byte("# Guide\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(txtPath, []byte("# Not a heading\nplain text\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pngPath, []byte{0x89, 'P', 'N', 'G'}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pdfPath, []byte("%PDF-1.7"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	opened, rejected, notice := handleDroppedFiles(svc, appSvc, []string{mdPath, txtPath, pngPath})
+	if len(opened) != 2 {
+		t.Fatalf("opened len = %d, want 2: %+v", len(opened), opened)
+	}
+	if opened[0].Kind != doc.KindMarkdown || opened[0].LastRender.HTML == "" {
+		t.Fatalf("first dropped tab should be markdown with HTML: %+v", opened[0])
+	}
+	if opened[1].Kind != doc.KindPlainText || opened[1].LastRender.HTML != "" {
+		t.Fatalf("second dropped tab should be plaintext with empty HTML: %+v", opened[1])
+	}
+	if len(rejected) != 1 || rejected[0] != "photo.png" {
+		t.Fatalf("rejected = %+v, want [photo.png]", rejected)
+	}
+	if notice != "Downright only opens Markdown (.md) and plain text (.txt) files — “photo.png” cannot be opened." {
+		t.Fatalf("unexpected single reject notice: %q", notice)
+	}
+
+	multiNotice := FormatUnsupportedDropMessage([]string{"photo.png", "manual.pdf"})
+	if multiNotice != "Downright only opens Markdown (.md) and plain text (.txt) files — skipped 2 unsupported files (photo.png, manual.pdf)." {
+		t.Fatalf("unexpected multi reject notice: %q", multiNotice)
 	}
 }

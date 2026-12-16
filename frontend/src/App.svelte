@@ -12,7 +12,7 @@
   import TopBar from './components/TopBar.svelte';
   import UnsavedChangesModal from './components/UnsavedChangesModal.svelte';
   import UpdateBanner from './components/UpdateBanner.svelte';
-  import { bridge } from './lib/bridge';
+  import { bridge, classifyFileNameAndBytes, formatUnsupportedDropNotice } from './lib/bridge';
   import { BUILTIN_THEMES, DEFAULT_SETTINGS, applyTheme, applyTypographyAndWidth } from './lib/theme';
   import type {
     CloseConfirmRequest,
@@ -72,6 +72,11 @@
   let unsavedSaving = $state(false);
   let unsavedError = $state('');
 
+  let dropNotice = $state('');
+  let dropNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+  let browserDragDepth = $state(0);
+  let isBrowserDragOver = $state(false);
+
   let splitRatio = $state(0.48);
   let sashDragging = $state(false);
   let readProgressPct = $state(0);
@@ -94,6 +99,8 @@
   const activeTab = $derived.by(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0] ?? null
   );
+  const isPlainText = $derived(activeTab?.kind === 'plaintext');
+  const effectiveMode = $derived<ViewMode>(isPlainText ? 'editor' : mode);
 
   const activeRender = $derived<RenderResult | null>(activeTab?.lastRender ?? null);
 
@@ -117,8 +124,8 @@
   );
 
   const isFluidActive = $derived.by(() => {
-    if (mode === 'viewer') return settings.viewerWidth === 'fluid';
-    if (mode === 'editor') return settings.editorWidth === 'fluid';
+    if (effectiveMode === 'viewer') return settings.viewerWidth === 'fluid';
+    if (effectiveMode === 'editor') return settings.editorWidth === 'fluid';
     return settings.viewerWidth === 'fluid' && settings.editorWidth === 'fluid';
   });
 
@@ -132,9 +139,26 @@
   const openTabPaths = $derived(new Set(tabs.map((t) => t.path).filter(Boolean)));
 
   const editorFlexStyle = $derived(
-    mode === 'split' ? `flex: 0 0 ${Math.max(22, Math.min(78, splitRatio * 100)).toFixed(2)}%;` : ''
+    effectiveMode === 'split' ? `flex: 0 0 ${Math.max(22, Math.min(78, splitRatio * 100)).toFixed(2)}%;` : ''
   );
-  const previewFlexStyle = $derived(mode === 'split' ? 'flex: 1 1 0%;' : '');
+  const previewFlexStyle = $derived(effectiveMode === 'split' ? 'flex: 1 1 0%;' : '');
+
+  function showDropNotice(msg: string): void {
+    dropNotice = msg;
+    if (dropNoticeTimer) clearTimeout(dropNoticeTimer);
+    dropNoticeTimer = setTimeout(() => {
+      dropNotice = '';
+      dropNoticeTimer = undefined;
+    }, 6500);
+  }
+
+  function dismissDropNotice(): void {
+    if (dropNoticeTimer) {
+      clearTimeout(dropNoticeTimer);
+      dropNoticeTimer = undefined;
+    }
+    dropNotice = '';
+  }
 
   async function renderTab(tab: TabDocument, forceFull = false, revealLine?: number): Promise<void> {
     if (renderInFlight) {
@@ -159,7 +183,8 @@
           currentTab.id,
           currentTab.content,
           settings,
-          currentForce
+          currentForce,
+          currentTab.kind ?? 'markdown'
         );
         currentTab.lastRender = result;
         if (
@@ -171,6 +196,7 @@
         }
 
         if (
+          currentTab.kind !== 'plaintext' &&
           mode === 'split' &&
           settings.scrollSync &&
           currentRevealLine !== undefined &&
@@ -236,6 +262,9 @@
     readProgressPct = 0;
     const tab = tabs.find((t) => t.id === id);
     if (!tab) return;
+    if (tab.kind === 'plaintext') {
+      requestAnimationFrame(() => editorComp?.requestMeasure());
+    }
     if (!tab.lastRender || tab.lastRender.incremental) {
       void renderTab(tab, true);
     } else {
@@ -429,6 +458,7 @@
       if (refreshContent) {
         existing.content = doc.content;
         existing.dirty = doc.dirty;
+        if (doc.kind) existing.kind = doc.kind;
       }
       selectTab(existing.id);
       if (refreshContent) {
@@ -514,6 +544,7 @@
     tab.dirty = res.dirty;
     if (res.path) tab.path = res.path;
     if (res.title) tab.title = res.title;
+    if (res.kind) tab.kind = res.kind;
     tab.externalModified = false;
     return true;
   }
@@ -524,6 +555,7 @@
   }
 
   function setMode(nextMode: ViewMode): void {
+    if (isPlainText && nextMode !== 'editor') return;
     const prevMode = mode;
     const prevPreviewLine = prevMode === 'viewer' ? (previewComp?.getTopLine() ?? 1) : 1;
     const prevEditorLine = prevMode === 'editor' ? (editorComp?.getScrollInfo().topLine ?? 1) : 1;
@@ -560,9 +592,9 @@
   }
 
   function toggleWidthContextual(): void {
-    if (mode === 'viewer') {
+    if (effectiveMode === 'viewer') {
       updateSetting('viewerWidth', settings.viewerWidth === 'fluid' ? 'static' : 'fluid');
-    } else if (mode === 'editor') {
+    } else if (effectiveMode === 'editor') {
       updateSetting('editorWidth', settings.editorWidth === 'fluid' ? 'static' : 'fluid');
     } else {
       const targetFluid = settings.viewerWidth !== 'fluid' || settings.editorWidth !== 'fluid';
@@ -588,10 +620,10 @@
     topLineFloat: number;
     totalLines: number;
   }): void {
-    if (mode === 'editor') {
+    if (effectiveMode === 'editor') {
       readProgressPct = info.maxScroll > 0 ? Math.min(100, (info.scrollTop / info.maxScroll) * 100) : 0;
       const toc = activeToc;
-      if (toc.length > 0) {
+      if (toc.length > 0 && !isPlainText) {
         let active = toc[0].id;
         for (const item of toc) {
           if (item.lineStart <= info.topLine + 2) active = item.id;
@@ -602,7 +634,7 @@
       return;
     }
 
-    if (mode === 'split' && settings.scrollSync && previewComp) {
+    if (effectiveMode === 'split' && settings.scrollSync && previewComp) {
       const now = Date.now();
       if (syncLockOwner === 'preview' && now < syncLockUntil) return;
       syncLockOwner = 'editor';
@@ -623,11 +655,11 @@
     maxScroll: number;
     topLine: number;
   }): void {
-    if (mode !== 'editor') {
+    if (effectiveMode !== 'editor') {
       readProgressPct = info.maxScroll > 0 ? Math.min(100, (info.scrollTop / info.maxScroll) * 100) : 0;
     }
 
-    if (mode === 'split' && settings.scrollSync && editorComp) {
+    if (effectiveMode === 'split' && settings.scrollSync && editorComp) {
       const now = Date.now();
       if (syncLockOwner === 'editor' && now < syncLockUntil) return;
       syncLockOwner = 'preview';
@@ -678,7 +710,7 @@
       return;
     }
 
-    if (mode === 'editor') {
+    if (effectiveMode === 'editor') {
       previewComp?.clearFindHighlights();
       const res = await bridge.searchDocument(tab.id, tab.content, q);
       findTotal = res.count;
@@ -771,7 +803,7 @@
         openFind();
         break;
       case 'toggle-toc':
-        tocOpen = !tocOpen;
+        if (!isPlainText) tocOpen = !tocOpen;
         break;
       case 'toggle-width':
         toggleWidthContextual();
@@ -786,7 +818,7 @@
         setMode('editor');
         break;
       case 'export-html':
-        void handleExportHtml();
+        if (!isPlainText) void handleExportHtml();
         break;
       case 'print':
         window.print();
@@ -856,7 +888,7 @@
       }
       if (ev.key === '\\') {
         ev.preventDefault();
-        tocOpen = !tocOpen;
+        if (!isPlainText) tocOpen = !tocOpen;
         return;
       }
       if (ev.key.toLowerCase() === 'f') {
@@ -912,7 +944,78 @@
         themeMenuOpen = false;
       } else if (findOpen) {
         closeFind();
+      } else if (dropNotice) {
+        dismissDropNotice();
       }
+    }
+  }
+
+  function hasDroppedFilesPayload(dt: DataTransfer | null): boolean {
+    if (!dt) return false;
+    return Array.from(dt.types ?? []).includes('Files') || (dt.files?.length ?? 0) > 0;
+  }
+
+  function handleShellDragEnter(ev: DragEvent): void {
+    if (isWails || !hasDroppedFilesPayload(ev.dataTransfer)) return;
+    ev.preventDefault();
+    browserDragDepth++;
+    isBrowserDragOver = true;
+  }
+
+  function handleShellDragOver(ev: DragEvent): void {
+    if (isWails || !hasDroppedFilesPayload(ev.dataTransfer)) return;
+    ev.preventDefault();
+    if (ev.dataTransfer) {
+      ev.dataTransfer.dropEffect = 'copy';
+    }
+    isBrowserDragOver = true;
+  }
+
+  function handleShellDragLeave(ev: DragEvent): void {
+    if (isWails || !hasDroppedFilesPayload(ev.dataTransfer)) return;
+    ev.preventDefault();
+    browserDragDepth = Math.max(0, browserDragDepth - 1);
+    if (browserDragDepth === 0) {
+      isBrowserDragOver = false;
+    }
+  }
+
+  async function handleShellDrop(ev: DragEvent): Promise<void> {
+    if (isWails || !hasDroppedFilesPayload(ev.dataTransfer)) return;
+    ev.preventDefault();
+    browserDragDepth = 0;
+    isBrowserDragOver = false;
+
+    const files = Array.from(ev.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+
+    const rejected: string[] = [];
+    let openedAny = false;
+
+    for (const file of files) {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const kind = classifyFileNameAndBytes(file.name, buf);
+      if (!kind) {
+        rejected.push(file.name);
+        continue;
+      }
+      const content = new TextDecoder('utf-8').decode(buf);
+      const tab: TabDocument = {
+        id: `tab-drop-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        title: file.name,
+        path: file.name,
+        kind,
+        dirty: false,
+        content
+      };
+      openOrFocusTab(tab, true);
+      openedAny = true;
+    }
+
+    if (rejected.length > 0) {
+      showDropNotice(formatUnsupportedDropNotice(rejected));
+    } else if (openedAny) {
+      dismissDropNotice();
     }
   }
 
@@ -973,11 +1076,15 @@
       },
       onConfirmClose(req) {
         void handleConfirmCloseRequest(req);
+      },
+      onDropNotice(payload) {
+        showDropNotice(payload.message);
       }
     });
   });
 
   onDestroy(() => {
+    if (dropNoticeTimer) clearTimeout(dropNoticeTimer);
     window.removeEventListener('mousemove', handleWindowMouseMove);
     window.removeEventListener('mouseup', handleWindowMouseUp);
     window.removeEventListener('beforeunload', handleBeforeUnload);
@@ -986,11 +1093,21 @@
   });
 </script>
 
-<div class="app-shell">
+<div
+  class="app-shell"
+  class:is-drag-over={isBrowserDragOver}
+  data-file-drop-target
+  role="presentation"
+  ondragenter={handleShellDragEnter}
+  ondragover={handleShellDragOver}
+  ondragleave={handleShellDragLeave}
+  ondrop={(ev) => void handleShellDrop(ev)}
+>
   <TopBar
     {tabs}
     activeTabId={activeTab?.id ?? ''}
-    {mode}
+    mode={effectiveMode}
+    {isPlainText}
     {tocOpen}
     {findOpen}
     {settingsOpen}
@@ -1008,14 +1125,18 @@
     onToggleRecent={toggleRecentMenu}
     onOpenStressDoc={() => void openStressDoc()}
     onSetMode={setMode}
-    onToggleToc={() => (tocOpen = !tocOpen)}
+    onToggleToc={() => {
+      if (!isPlainText) tocOpen = !tocOpen;
+    }}
     onToggleFind={() => (findOpen ? closeFind() : openFind())}
     onToggleWidth={toggleWidthContextual}
     onToggleThemeMenu={() => {
       recentOpen = false;
       themeMenuOpen = !themeMenuOpen;
     }}
-    onExportHtml={() => void handleExportHtml()}
+    onExportHtml={() => {
+      if (!isPlainText) void handleExportHtml();
+    }}
     onPrint={() => window.print()}
     onOpenSettings={() => (settingsOpen = true)}
   />
@@ -1026,6 +1147,20 @@
     onInstall={() => void handleInstallUpdate()}
     onDismiss={() => (updateStatus = null)}
   />
+
+  {#if dropNotice}
+    <div class="editorial-banner is-warning" id="drop-notice-banner" role="alert">
+      <div class="banner-msg">
+        <span class="banner-badge">Unsupported File</span>
+        <span>{dropNotice}</span>
+      </div>
+      <div class="banner-actions">
+        <button type="button" class="banner-btn" id="btn-drop-notice-dismiss" onclick={dismissDropNotice}>
+          Dismiss
+        </button>
+      </div>
+    </div>
+  {/if}
 
   <ConflictBanner
     visible={Boolean(activeTab?.externalModified)}
@@ -1039,13 +1174,13 @@
 
   <div class="workspace">
     <TocRail
-      open={tocOpen}
+      open={tocOpen && !isPlainText}
       items={activeToc}
       activeId={activeHeadingId}
       onJump={handleJumpToHeading}
     />
 
-    <main bind:this={stageEl} class="stage" id="stage" data-mode={mode}>
+    <main bind:this={stageEl} class="stage" id="stage" data-mode={effectiveMode}>
       <FindBar
         bind:this={findBarComp}
         open={findOpen}
@@ -1065,6 +1200,7 @@
         bind:this={editorComp}
         tabId={activeTab?.id ?? ''}
         content={activeTab?.content ?? ''}
+        kind={activeTab?.kind ?? 'markdown'}
         lineNumbers={settings.lineNumbers}
         lineWrap={settings.lineWrap}
         flexStyle={editorFlexStyle}
@@ -1104,11 +1240,21 @@
 
   <StatusBar
     path={activeTab?.path || activeTab?.title || ''}
+    kind={activeTab?.kind ?? 'markdown'}
     stats={activeStats}
     parseMs={activeRender?.parseMs ?? 0}
     {settings}
-    {mode}
+    mode={effectiveMode}
   />
+
+  <div class="drop-overlay" id="drop-overlay" aria-hidden="true">
+    <div class="drop-overlay-card">
+      <div class="drop-overlay-title">Drop file to open in Downright</div>
+      <div class="drop-overlay-sub">
+        Opens Markdown (<code>.md</code>) with preview or plain text (<code>.txt</code>) as a clean editor tab.
+      </div>
+    </div>
+  </div>
 </div>
 
 <ThemePopover

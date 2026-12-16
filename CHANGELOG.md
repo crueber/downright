@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
+### Added
+- **Drag-and-drop file opening:** Drop Markdown or plain-text files directly onto any Downright window (`EnableFileDrop` / `WindowFilesDropped`) to open them as tabs automatically; unsupported or binary files are rejected with a clear dismissible explanation banner.
+- **Plain-text editor mode:** Plain-text files (`.txt`, `.text`, `.log`, and valid UTF-8 extensionless text files) open as dedicated plain-text editor tabs without Markdown rendering, syntax highlighting, TOC outline, or HTML export, displaying line counts and a `Plain Text` status indicator.
+
 ## [0.1.4] - 2026-12-16
 
 ### Added

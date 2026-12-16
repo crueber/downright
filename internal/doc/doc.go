@@ -34,17 +34,18 @@ const (
 	DefaultSwapMaxWait = 5 * time.Second
 )
 
-// Document represents an open Markdown document in Downright.
+// Document represents an open Markdown or plain-text document in Downright.
 type Document struct {
-	ID         string    `json:"id"`
-	Path       string    `json:"path"`
-	Title      string    `json:"title"`
-	Content    string    `json:"content"`
-	LineEnding string    `json:"lineEnding"` // "LF" | "CRLF"
-	Dirty      bool      `json:"dirty"`
-	BaseDir    string    `json:"baseDir"`
-	ModTime    time.Time `json:"modTime"`
-	IsUntitled bool      `json:"isUntitled"`
+	ID         string       `json:"id"`
+	Path       string       `json:"path"`
+	Title      string       `json:"title"`
+	Kind       DocumentKind `json:"kind"` // "markdown" | "plaintext"
+	Content    string       `json:"content"`
+	LineEnding string       `json:"lineEnding"` // "LF" | "CRLF"
+	Dirty      bool         `json:"dirty"`
+	BaseDir    string       `json:"baseDir"`
+	ModTime    time.Time    `json:"modTime"`
+	IsUntitled bool         `json:"isUntitled"`
 }
 
 type docEntry struct {
@@ -167,12 +168,16 @@ func (m *Manager) OpenFile(path string) (*Document, error) {
 		return nil, fmt.Errorf("stat %q: %w", absPath, err)
 	}
 	if info.IsDir() {
-		return nil, fmt.Errorf("%q is a directory", absPath)
+		return nil, fmt.Errorf("%w: %q is a directory", ErrUnsupportedFileType, filepath.Base(absPath))
 	}
 
 	raw, err := os.ReadFile(absPath)
 	if err != nil {
 		return nil, fmt.Errorf("read %q: %w", absPath, err)
+	}
+	kind, err := ClassifyFile(absPath, raw)
+	if err != nil {
+		return nil, err
 	}
 
 	lineEnding, normalized := detectAndNormalize(raw)
@@ -194,6 +199,7 @@ func (m *Manager) OpenFile(path string) (*Document, error) {
 		ID:         id,
 		Path:       absPath,
 		Title:      filepath.Base(absPath),
+		Kind:       kind,
 		Content:    normalized,
 		LineEnding: lineEnding,
 		Dirty:      false,
@@ -226,6 +232,7 @@ func (m *Manager) OpenMemory(title, content string) *Document {
 	doc := Document{
 		ID:         id,
 		Title:      title,
+		Kind:       KindMarkdown,
 		Content:    norm,
 		LineEnding: le,
 		Dirty:      false,
@@ -249,6 +256,7 @@ func (m *Manager) CreateUntitled() *Document {
 	doc := Document{
 		ID:         id,
 		Title:      title,
+		Kind:       KindMarkdown,
 		Content:    "",
 		LineEnding: "LF",
 		Dirty:      false,
@@ -455,6 +463,7 @@ func (m *Manager) SaveAs(docID, newPath string) (*Document, error) {
 	}
 	ent.doc.Path = absPath
 	ent.doc.Title = filepath.Base(absPath)
+	ent.doc.Kind = KindForPath(absPath)
 	ent.doc.BaseDir = newBase
 	ent.doc.IsUntitled = false
 	ent.doc.ModTime = modTime
