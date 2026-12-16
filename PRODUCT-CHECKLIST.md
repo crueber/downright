@@ -39,7 +39,7 @@ What a shipped web surface must have. Applied to the Downright GitHub Pages mark
 ## Security
 
 5. [x] **Remove frontend secrets.** `site/` contains only static HTML, CSS, SVG/PNG media, and `site.js` for screenshot tab switching and theme previews. Zero keys, tokens, `.env` files, or secrets exist anywhere in `site/` or `frontend/dist/`.
-6. [ ] **Enforce HTTPS.** GitHub Pages serves `https://crueber.github.io/downright/` over TLS with HTTP-to-HTTPS redirect and HSTS. Verify live headers after publishing `gh` Pages.
+6. [x] **Enforce HTTPS.** Verified `http://crueber.github.io/downright/` returns `301 Moved Permanently` -> `https://crueber.github.io/downright/`, `https://crueber.github.io/downright/` returns HTTP/2 `200`, and GitHub Pages API reports `"https_enforced": true`.
 
 ## Discoverability
 
@@ -52,16 +52,16 @@ What a shipped web surface must have. Applied to the Downright GitHub Pages mark
 10. [x] **Mobile responsiveness.** Tested layout rules down to `320 px` (`clamp()` headings, responsive grids, mobile navigation behavior, zero horizontal overflow).
 11. [x] **Zero external CDNs.** Verified by `scripts/site-check.sh` and Obscura `--dump assets`: system font stacks only, zero off-origin scripts, stylesheets, fonts, or images.
 12. [x] **Accessible markup & contrast.** Single `<h1>` per page, skip link `#main`, keyboard arrow navigation on screenshot tabs (`role="tablist"`), `:focus-visible` indicators, non-empty `alt` text on all images, and WCAG 2.2 AA contrast across all 4 themes.
-13. [ ] **Live Lighthouse & Core Web Vitals.** Run 3x production mobile Lighthouse / CWV checks against `https://crueber.github.io/downright/` once GitHub Pages is deployed and record results here.
+13. [ ] **Live Lighthouse & Core Web Vitals.** Run 3x production mobile Lighthouse / CWV checks against `https://crueber.github.io/downright/` (`lighthouse` CLI not installed locally; total site payload measured at `569,037 bytes` across 12 files and live Obscura inspection confirmed zero external scripts/assets and zero broken images).
 14. [x] **Semantic landmarks & forms.** Clean `<header>`, `<nav>`, `<main id="main">`, `<section>`, `<footer>` landmarks; zero forms (`N/A` form validation/spam).
 15. [x] **App metadata & icons.** `site/favicon.svg`, `site/site.webmanifest`, and `README.md` reference locked Split Folio Ribbon icon assets cleanly.
-16. [ ] **Custom 404 route.** `site/404.html` created and verified locally; verify HTTP `404` status on `https://crueber.github.io/downright/nonexistent` after deploy.
-17. [ ] **Production link & asset crawl.** Run automated link/asset crawl against `https://crueber.github.io/downright/` after GitHub Pages deploys.
+16. [x] **Custom 404 route.** Verified live `https://crueber.github.io/downright/nonexistent` returns HTTP/2 `404` serving `site/404.html`.
+17. [x] **Production link & asset crawl.** Crawled all live links and assets on `https://crueber.github.io/downright/` plus `https://github.com/crueber/downright/releases/latest` (`302` -> `v0.1.0` -> `200`): all pages, assets, and repository links returned HTTP `200`, with zero external CDNs (`obscura --dump assets`), `overflowX: 0`, and zero broken images.
 18. [x] **Weight budget.** Entire `site/` tree enforced under `1.5 MiB` (`1572864` bytes) by `scripts/site-check.sh`.
 19. [x] **Canonical desktop screenshots.** `site/img/shot-split-light.png`, `site/img/shot-read-light.png`, and `site/img/shot-split-dark.png` captured cleanly via Obscura from built `frontend/dist` and shared by both `site/` and `README.md`.
 20. [x] **Single operation layer parity.** Local CLI (`cmd/downright`) calls `internal/ops` identically to the desktop app; static `site/` carries no backend state.
 
 ## Launch gate
 
-- Static `site/`, `scripts/site-check.sh`, `scripts/check-product.sh`, `assets/brand/icon.svg`, `assets/social/card.png`, and `README.md` verified locally (`make site && make check`).
-- Open post-deploy checks (`6`, `13`, `16`, `17`) will be completed immediately once `main` is pushed to GitHub and GitHub Actions (`pages.yml`) publishes `https://crueber.github.io/downright/`.
+- Static `site/`, `scripts/site-check.sh`, `scripts/check-product.sh`, `assets/brand/icon.svg`, `assets/social/card.png`, and `README.md` verified locally (`make check`) and in GitHub Actions (`ci`, `release`, `Deploy GitHub Pages`).
+- Live checks verified on `https://crueber.github.io/downright/` (`6`, `16`, `17`) and `https://github.com/crueber/downright/releases/tag/v0.1.0` (15 assets + `SHA256SUMS`); item `13` (3x mobile Lighthouse) remains open until run from an environment with `lighthouse`.
