@@ -10,7 +10,7 @@ LDFLAGS += -X github.com/crueber/downright/internal/updater.UpdatePubKeyHex=$(DO
 endif
 
 .PHONY: help dev fmt fmt-check lint test test-slow bench build check product-check repo-check \
-        social-card cli site site-check site-preview release publish
+        icons social-card cli site site-check site-preview release publish
 
 help: ## List every target
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -20,10 +20,10 @@ dev: ## Run frontend build and launch Downright locally
 	@CGO_ENABLED=0 go run -tags "$(GO_TEST_TAGS)" ./cmd/downright
 
 fmt: ## Format Go and frontend sources
-	@gofmt -w cmd internal frontend/embed.go
+	@gofmt -w cmd internal frontend/embed.go assets/brand
 
 fmt-check: ## Fail if Go sources are not formatted
-	@unformatted=$$(gofmt -l cmd internal frontend/embed.go); \
+	@unformatted=$$(gofmt -l cmd internal frontend/embed.go assets/brand); \
 	if [ -n "$$unformatted" ]; then \
 	  echo "Unformatted Go files:" >&2; \
 	  echo "$$unformatted" >&2; \
@@ -58,6 +58,9 @@ repo-check: ## Verify baseline files, workflows, and hygiene
 
 product-check: ## Verify PRODUCT-CHECKLIST.md and static site gates
 	@bash scripts/check-product.sh
+
+icons: ## Render assets/brand/icon.png and assets/brand/icon.icns from icon.svg
+	@bash scripts/brand-icons.sh
 
 social-card: ## Render assets/social/card.png from assets/social/card.svg
 	@bash scripts/social-card.sh

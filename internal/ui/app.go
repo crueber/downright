@@ -11,6 +11,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
+	"github.com/crueber/downright/assets/brand"
 	"github.com/crueber/downright/frontend"
 	"github.com/crueber/downright/internal/ops"
 )
@@ -62,6 +63,7 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 	app = application.New(application.Options{
 		Name:             "Downright",
 		Description:      "Snappy offline Markdown viewer and editor",
+		Icon:             brand.IconPNG,
 		FileAssociations: []string{".md", ".markdown", ".mdown", ".mkd"},
 		Services: []application.Service{
 			application.NewService(appSvc),

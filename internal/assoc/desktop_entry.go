@@ -2,7 +2,11 @@ package assoc
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+
+	"github.com/crueber/downright/assets/brand"
 )
 
 // DesktopFileName is the freedesktop.org desktop entry filename for Downright.
@@ -21,6 +25,7 @@ func BuildDesktopEntry(execPath string) string {
 		"Name=Downright",
 		"Comment=Native Markdown viewer and editor",
 		fmt.Sprintf(`Exec="%s" %%F`, escaped),
+		"Icon=downright",
 		"Terminal=false",
 		"Categories=Utility;TextEditor;",
 		"MimeType=" + mimes,
@@ -138,4 +143,61 @@ func UpsertMimeAppsDefault(content, desktopID string, mimeTypes []string) string
 	}
 
 	return strings.Join(out, "\n") + "\n"
+}
+
+// InstallDesktopIcons installs Downright's scalable SVG and 256x256 PNG icons
+// into XDG hicolor icon theme directories beneath dataHome.
+func InstallDesktopIcons(dataHome string) error {
+	icons := []struct {
+		rel  string
+		data []byte
+	}{
+		{filepath.Join("icons", "hicolor", "scalable", "apps", "downright.svg"), brand.IconSVG},
+		{filepath.Join("icons", "hicolor", "256x256", "apps", "downright.png"), brand.Icon256PNG},
+	}
+	for _, ic := range icons {
+		if err := writeFileAtomic(filepath.Join(dataHome, ic.rel), ic.data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }

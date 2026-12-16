@@ -1,6 +1,9 @@
 package assoc
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -11,6 +14,9 @@ func TestBuildDesktopEntry(t *testing.T) {
 
 	if !strings.Contains(entry, "[Desktop Entry]") {
 		t.Fatalf("missing [Desktop Entry] header: %q", entry)
+	}
+	if !strings.Contains(entry, "Icon=downright\n") {
+		t.Fatalf("missing Icon=downright line in desktop entry:\n%s", entry)
 	}
 	if !strings.Contains(entry, `Exec="/opt/Downright App/downright\$bin" %F`) {
 		t.Fatalf("unexpected Exec line in desktop entry:\n%s", entry)
@@ -85,5 +91,24 @@ func TestGetStatusAndRegisterOutsideBundleSafe(t *testing.T) {
 		if res.Message == "" {
 			t.Fatalf("expected helpful message from Register outside .app bundle")
 		}
+	}
+}
+
+func TestInstallDesktopIcons(t *testing.T) {
+	dir := t.TempDir()
+	if err := InstallDesktopIcons(dir); err != nil {
+		t.Fatalf("InstallDesktopIcons failed: %v", err)
+	}
+
+	svgPath := filepath.Join(dir, "icons", "hicolor", "scalable", "apps", "downright.svg")
+	svg, err := os.ReadFile(svgPath)
+	if err != nil || !bytes.Contains(svg, []byte("<svg")) {
+		t.Fatalf("expected valid SVG at %s: err=%v", svgPath, err)
+	}
+
+	pngPath := filepath.Join(dir, "icons", "hicolor", "256x256", "apps", "downright.png")
+	pngData, err := os.ReadFile(pngPath)
+	if err != nil || len(pngData) < 8 || !bytes.HasPrefix(pngData, []byte("\x89PNG\r\n\x1a\n")) {
+		t.Fatalf("expected valid PNG at %s: err=%v", pngPath, err)
 	}
 }

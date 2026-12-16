@@ -50,7 +50,7 @@ for arch in amd64 arm64; do
   bin="${ROOT_ABS}/bin/release/downright-windows-${arch}.exe"
   out_exe="${ROOT_ABS}/dist/Downright-${VERSION}-windows-${arch}-setup.exe"
   if command -v makensis >/dev/null 2>&1; then
-    makensis -DVERSION="$VERSION" -DBIN_PATH="$bin" -DOUT_FILE="$out_exe" packaging/windows/installer.nsi
+    makensis -DVERSION="$VERSION" -DBIN_PATH="$bin" -DOUT_FILE="$out_exe" -DICON_PATH="${ROOT_ABS}/assets/brand/icon.ico" packaging/windows/installer.nsi
   fi
   (cd bin/release && zip -q "${ROOT_ABS}/dist/Downright-${VERSION}-windows-${arch}.zip" "downright-windows-${arch}.exe")
 done

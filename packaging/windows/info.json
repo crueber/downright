@@ -1,0 +1,15 @@
+{
+	"fixed": {
+		"file_version": "0.1.1"
+	},
+	"info": {
+		"0409": {
+			"ProductVersion": "0.1.1",
+			"CompanyName": "Christopher Rueber",
+			"FileDescription": "Snappy offline Markdown viewer and editor",
+			"LegalCopyright": "Copyright (c) 2026 Christopher Rueber",
+			"ProductName": "Downright",
+			"Comments": "Strictly offline native Markdown viewer and editor"
+		}
+	}
+}

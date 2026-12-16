@@ -9,9 +9,14 @@ Unicode True
 !ifndef OUT_FILE
   !define OUT_FILE "downright-windows-amd64-setup.exe"
 !endif
+!ifndef ICON_PATH
+  !define ICON_PATH "assets/brand/icon.ico"
+!endif
 
 Name "Downright ${VERSION}"
 OutFile "${OUT_FILE}"
+Icon "${ICON_PATH}"
+UninstallIcon "${ICON_PATH}"
 InstallDir "$LOCALAPPDATA\Programs\Downright"
 InstallDirRegKey HKCU "Software\Downright" "InstallDir"
 RequestExecutionLevel user
@@ -47,6 +52,7 @@ Section "Downright (Required)" SecCore
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Downright" "DisplayName" "Downright"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Downright" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Downright" "Publisher" "Christopher Rueber"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Downright" "DisplayIcon" "$INSTDIR\downright.exe,0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Downright" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 
   ; Start Menu shortcut

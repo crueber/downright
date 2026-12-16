@@ -15,11 +15,18 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
+ICNS_SRC="$ROOT_DIR/assets/brand/icon.icns"
+if [ ! -s "$ICNS_SRC" ]; then
+  echo "ERROR: missing or empty $ICNS_SRC (run 'make icons')" >&2
+  exit 1
+fi
+
 APP_DIR="$WORK_DIR/staging/Downright.app"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 
 cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/downright"
 chmod 0755 "$APP_DIR/Contents/MacOS/downright"
+cp "$ICNS_SRC" "$APP_DIR/Contents/Resources/AppIcon.icns"
 cp "$ROOT_DIR/assets/brand/icon.svg" "$APP_DIR/Contents/Resources/icon.svg"
 
 sed "s/__VERSION__/${VERSION#v}/g" "$ROOT_DIR/packaging/macos/Info.plist.tmpl" > "$APP_DIR/Contents/Info.plist"

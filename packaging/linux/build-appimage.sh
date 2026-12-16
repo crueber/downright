@@ -16,7 +16,12 @@ WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 APPDIR="$WORK_DIR/Downright.AppDir"
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps"
+mkdir -p \
+  "$APPDIR/usr/bin" \
+  "$APPDIR/usr/share/applications" \
+  "$APPDIR/usr/share/icons/hicolor/scalable/apps" \
+  "$APPDIR/usr/share/icons/hicolor/256x256/apps" \
+  "$APPDIR/usr/share/icons/hicolor/512x512/apps"
 
 cp "$BIN_PATH" "$APPDIR/usr/bin/downright"
 chmod 0755 "$APPDIR/usr/bin/downright"
@@ -24,6 +29,10 @@ cp "$ROOT_DIR/packaging/linux/downright.desktop" "$APPDIR/downright.desktop"
 cp "$ROOT_DIR/packaging/linux/downright.desktop" "$APPDIR/usr/share/applications/downright.desktop"
 cp "$ROOT_DIR/assets/brand/icon.svg" "$APPDIR/downright.svg"
 cp "$ROOT_DIR/assets/brand/icon.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/downright.svg"
+cp "$ROOT_DIR/assets/brand/icon-256.png" "$APPDIR/.DirIcon"
+cp "$ROOT_DIR/assets/brand/icon-256.png" "$APPDIR/downright.png"
+cp "$ROOT_DIR/assets/brand/icon-256.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/downright.png"
+cp "$ROOT_DIR/assets/brand/icon-512.png" "$APPDIR/usr/share/icons/hicolor/512x512/apps/downright.png"
 
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/usr/bin/env sh

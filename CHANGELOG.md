@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-16
+
+### Fixed
+- **macOS icons:** Generated multi-resolution `assets/brand/icon.icns` and transparent `assets/brand/icon.png` from `assets/brand/icon.svg`, wired `CFBundleIconFile` and `CFBundleTypeIconFile` (`AppIcon`) in `packaging/macos/Info.plist.tmpl`, installed `AppIcon.icns` into `Downright.app/Contents/Resources/` via `build-dmg.sh`, and passed `brand.IconPNG` to Wails `application.Options.Icon`.
+- **Windows icons:** Generated multi-resolution `assets/brand/icon.ico` and COFF PE resources (`cmd/downright/rsrc_windows_{amd64,arm64}.syso`) with `RT_ICON`, `downright.exe.manifest`, and `info.json`, and wired NSIS `Icon`, `UninstallIcon`, and Add/Remove Programs `DisplayIcon`.
+- **Linux icons:** Added `256x256` and `512x512` transparent PNGs alongside `scalable` SVG in `.deb`/`.rpm` (`nfpm.yaml`) and AppDir (`.DirIcon` + `downright.png` in `build-appimage.sh`), added `Icon=downright` to generated `.desktop` entries, and installed XDG hicolor icons during Linux `.md` association registration.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added

@@ -32,8 +32,18 @@ required_files=(
   docs/DECISIONS/0002-agent-surfaces.md
   docs/DECISIONS/0003-design-system.md
   assets/brand/icon.svg
+  assets/brand/icon.png
+  assets/brand/icon-256.png
+  assets/brand/icon-512.png
+  assets/brand/icon.icns
+  assets/brand/icon.ico
+  cmd/downright/rsrc_windows_amd64.syso
+  cmd/downright/rsrc_windows_arm64.syso
+  packaging/windows/downright.exe.manifest
+  packaging/windows/info.json
   assets/social/card.svg
   assets/social/card.png
+  scripts/brand-icons.sh
   scripts/social-card.sh
   scripts/check-repo.sh
   scripts/release.sh
@@ -55,6 +65,9 @@ fi
 if [ -f assets/social/card.png ]; then
   need assets/social/card.svg
 fi
+
+grep -q "<key>CFBundleIconFile</key>" packaging/macos/Info.plist.tmpl || \
+  fail "packaging/macos/Info.plist.tmpl missing CFBundleIconFile"
 
 # 3. AGENTS.md required sections
 if [ -s AGENTS.md ]; then
