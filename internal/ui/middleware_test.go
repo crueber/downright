@@ -1,17 +1,21 @@
 package ui
 
 import (
+	"bytes"
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/crueber/downright/internal/config"
 	"github.com/crueber/downright/internal/doc"
+	"github.com/crueber/downright/internal/markdown"
 	"github.com/crueber/downright/internal/ops"
 )
 
@@ -156,5 +160,67 @@ func TestAppService_RenderDocument_IncrementalSlimPayload(t *testing.T) {
 	s := string(rawJSON)
 	if !strings.Contains(s, `"incremental":true`) || !strings.Contains(s, `"patches":[]`) {
 		t.Fatalf("unexpected incremental JSON: %s", s)
+	}
+}
+
+func TestSecurityMiddleware_PercentEncodedLocalAssetsEndToEnd(t *testing.T) {
+	tmp := t.TempDir()
+	docDir := filepath.Join(tmp, "Rolemaster 2nd - Sea Law")
+	imgDir := filepath.Join(docDir, "maps and illustrations")
+	if err := os.MkdirAll(imgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mdSrc := "# Sea Law\n\n![Illustration — image 006](maps%20and%20illustrations/illustration-p006-1.jpg)\n"
+	mdPath := filepath.Join(docDir, "Sea Law.md")
+	if err := os.WriteFile(mdPath, []byte(mdSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantImg := []byte{0xFF, 0xD8, 0xFF, 0xE0, 'J', 'F', 'I', 'F'}
+	if err := os.WriteFile(filepath.Join(imgDir, "illustration-p006-1.jpg"), wantImg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "secret.txt"), []byte("top-secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := doc.NewManager(filepath.Join(tmp, "rec"), nil)
+	defer mgr.CloseAll()
+	opened, err := mgr.OpenFile(mdPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	handler := SecurityMiddleware(mgr, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+
+	srcRe := regexp.MustCompile(`<img[^>]+src="([^"]+)"`)
+	for _, rawHTML := range []string{"sanitized", "escaped"} {
+		res := markdown.Render(mdSrc, markdown.Options{
+			DocID:        opened.ID,
+			RawHTML:      rawHTML,
+			RemoteImages: false,
+		})
+		m := srcRe.FindStringSubmatch(res.HTML)
+		if len(m) != 2 {
+			t.Fatalf("rawHTML=%s: expected rewritten img src in %s", rawHTML, res.HTML)
+		}
+		assetURL := html.UnescapeString(m[1])
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, assetURL, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("rawHTML=%s: GET %s returned %d (%s)", rawHTML, assetURL, rec.Code, rec.Body.String())
+		}
+		if !bytes.Equal(rec.Body.Bytes(), wantImg) {
+			t.Fatalf("rawHTML=%s: served bytes mismatch: got %x, want %x", rawHTML, rec.Body.Bytes(), wantImg)
+		}
+	}
+
+	// Encoded traversal attempt must return 403 Forbidden
+	badURL := "/__downright_asset__?doc=" + url.QueryEscape(opened.ID) + "&path=" + url.QueryEscape("..%2Fsecret.txt")
+	recBad := httptest.NewRecorder()
+	handler.ServeHTTP(recBad, httptest.NewRequest(http.MethodGet, badURL, nil))
+	if recBad.Code != http.StatusForbidden {
+		t.Fatalf("encoded traversal returned %d, want 403", recBad.Code)
 	}
 }

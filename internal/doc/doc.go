@@ -452,6 +452,7 @@ func (m *Manager) CloseAll() {
 }
 
 // ResolveLocalAsset safely resolves relPath relative to docID's BaseDir,
+// decoding URL percent-encoding, stripping query/fragment suffixes, and
 // rejecting absolute paths, `..` traversal, and symlink escapes outside BaseDir.
 func (m *Manager) ResolveLocalAsset(docID, relPath string) (string, error) {
 	if relPath == "" || strings.ContainsRune(relPath, '\x00') {
@@ -471,6 +472,72 @@ func (m *Manager) ResolveLocalAsset(docID, relPath string) (string, error) {
 		return "", ErrUnsafeAssetPath
 	}
 
+	// Strip URL query/fragment before percent-decoding so literal %23/%3F in filenames survive.
+	pathPart := relPath
+	if idx := strings.IndexAny(pathPart, "?#"); idx >= 0 {
+		pathPart = pathPart[:idx]
+	}
+	if pathPart == "" {
+		return "", ErrUnsafeAssetPath
+	}
+
+	baseReal, err := filepath.EvalSymlinks(baseDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve base dir: %w", err)
+	}
+
+	decoded := lenientPathUnescape(pathPart)
+	resolved, rerr := resolveConfinedAsset(baseReal, decoded)
+	if rerr == nil {
+		return resolved, nil
+	}
+	if errors.Is(rerr, ErrUnsafeAssetPath) {
+		return "", rerr
+	}
+	if errors.Is(rerr, os.ErrNotExist) && decoded != pathPart {
+		return resolveConfinedAsset(baseReal, pathPart)
+	}
+	return "", rerr
+}
+
+func lenientPathUnescape(s string) string {
+	if !strings.ContainsRune(s, '%') {
+		return s
+	}
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			if hi, ok1 := unhexByte(s[i+1]); ok1 {
+				if lo, ok2 := unhexByte(s[i+2]); ok2 {
+					out = append(out, (hi<<4)|lo)
+					i += 2
+					continue
+				}
+			}
+		}
+		out = append(out, s[i])
+	}
+	return string(out)
+}
+
+func unhexByte(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	default:
+		return 0, false
+	}
+}
+
+func resolveConfinedAsset(baseReal, relPath string) (string, error) {
+	if relPath == "" || strings.ContainsRune(relPath, '\x00') {
+		return "", ErrUnsafeAssetPath
+	}
+
 	// Normalize slash variants and reject absolute or rooted paths immediately.
 	slashPath := strings.ReplaceAll(relPath, "\\", "/")
 	if strings.HasPrefix(slashPath, "/") || filepath.IsAbs(relPath) || filepath.IsAbs(filepath.FromSlash(slashPath)) {
@@ -484,11 +551,6 @@ func (m *Manager) ResolveLocalAsset(docID, relPath string) (string, error) {
 	cleaned := filepath.Clean(filepath.FromSlash(slashPath))
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) || filepath.IsAbs(cleaned) {
 		return "", ErrUnsafeAssetPath
-	}
-
-	baseReal, err := filepath.EvalSymlinks(baseDir)
-	if err != nil {
-		return "", fmt.Errorf("resolve base dir: %w", err)
 	}
 
 	candidate := filepath.Join(baseReal, cleaned)

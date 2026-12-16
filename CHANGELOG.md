@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-16
+
+### Fixed
+- **Percent-encoded local asset URLs:** Updated `doc.Manager.ResolveLocalAsset` (`internal/doc/doc.go`) to strip URL `?query`/`#fragment` suffixes and leniently decode `%HH` escape sequences (such as `maps%20and%20illustrations/illustration-p006-1.jpg` or `%23` in filenames) while preserving literal `+` and invalid `%` characters, failing closed on any decoded traversal, absolute/drive path, or null-byte escape, and falling back on `ENOENT` for literal `%20` filenames.
+
 ## [0.1.1] - 2026-12-16
 
 ### Fixed

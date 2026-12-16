@@ -1,6 +1,7 @@
 package doc
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -218,6 +219,88 @@ func TestResolveLocalAssetSecurity(t *testing.T) {
 	for _, bad := range badPaths {
 		if got, err := mgr.ResolveLocalAsset(d.ID, bad); err == nil {
 			t.Errorf("ResolveLocalAsset(%q) unexpectedly succeeded with %q", bad, got)
+		}
+	}
+}
+
+func TestResolveLocalAssetPercentEncodingAndFragments(t *testing.T) {
+	root := t.TempDir()
+	docDir := filepath.Join(root, "Rolemaster 2nd - Sea Law")
+	imgDir := filepath.Join(docDir, "maps and illustrations")
+	outsideDir := filepath.Join(root, "outside")
+	if err := os.MkdirAll(imgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mdPath := filepath.Join(docDir, "Sea Law.md")
+	if err := os.WriteFile(mdPath, []byte("# Sea Law\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outsideDir, "secret.txt"), []byte("SECRET"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	files := []string{
+		"illustration-p006-1.jpg",
+		"plate #1.jpg",
+		"C++_chart.png",
+		"100%_chart.png",
+	}
+	for _, fn := range files {
+		if err := os.WriteFile(filepath.Join(imgDir, fn), []byte("IMG-"+fn), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(docDir, "literal%20name.png"), []byte("LITERAL"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager("", nil)
+	defer mgr.CloseAll()
+
+	d, err := mgr.OpenFile(mdPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	okCases := []struct {
+		rel      string
+		wantPath string
+	}{
+		{"maps%20and%20illustrations/illustration-p006-1.jpg", filepath.Join(imgDir, "illustration-p006-1.jpg")},
+		{"maps%20and%20illustrations/plate%20%231.jpg?v=2#top", filepath.Join(imgDir, "plate #1.jpg")},
+		{"maps%20and%20illustrations/C++_chart.png", filepath.Join(imgDir, "C++_chart.png")},
+		{"maps%20and%20illustrations/100%_chart.png", filepath.Join(imgDir, "100%_chart.png")},
+		{"literal%20name.png", filepath.Join(docDir, "literal%20name.png")},
+	}
+	for _, tc := range okCases {
+		got, err := mgr.ResolveLocalAsset(d.ID, tc.rel)
+		if err != nil {
+			t.Fatalf("ResolveLocalAsset(%q) failed: %v", tc.rel, err)
+		}
+		wantReal, _ := filepath.EvalSymlinks(tc.wantPath)
+		if got != wantReal {
+			t.Fatalf("ResolveLocalAsset(%q) = %q, want %q", tc.rel, got, wantReal)
+		}
+	}
+
+	unsafeCases := []string{
+		"..%2Foutside/secret.txt",
+		"%2e%2e/%2e%2e/outside/secret.txt",
+		`%2e%2e%5coutside%5csecret.txt`,
+		"%2fetc%2fpasswd",
+		`C%3A%5CWindows%5Cwin.ini`,
+		"maps%20and%20illustrations/illustration%00-p006-1.jpg",
+		"?onlyquery",
+		"#onlyfrag",
+	}
+	for _, bad := range unsafeCases {
+		got, err := mgr.ResolveLocalAsset(d.ID, bad)
+		if !errors.Is(err, ErrUnsafeAssetPath) {
+			t.Errorf("ResolveLocalAsset(%q) = (%q, %v), want ErrUnsafeAssetPath", bad, got, err)
 		}
 	}
 }
