@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
+### Added
+- **Minor feature milestone (Folder workspace mode & Auto-Save):** Promotes the far-left theme-matched project folder sidebar (`FolderRail`, canonical containment, single-buffer project switching, switch-away close confirmation), opt-in **Auto-Save Edits** (`30 s` idle debounce + save-on-switch/close), and static GitHub Pages FAQ (`#faq`) into the `0.3` minor release series.
+
+### Changed
+- **Documentation & site refresh:** Updated `README.md` and `site/index.html` to document Folder workspace mode (`Cmd/Ctrl+Alt+O`, `Cmd/Ctrl+B`, `downright ./docs`), Auto-Save Edits, and recent-Markdown startup behavior.
+
 ## [0.2.5] - 2026-12-16
 
 ### Added

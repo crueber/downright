@@ -183,8 +183,8 @@
             <p>Switch cleanly between reading, CodeMirror 6 editing, cursor-synced Split view, and distraction-free Focus Mode (<code>Cmd/Ctrl+Shift+F</code>) with independent Static or Fluid widths.</p>
           </article>
           <article class="feature-card">
-            <h3>Adaptive Tabs, Recent Files &amp; Plain Text</h3>
-            <p>Single-tab simplicity scales to a full-width multi-tab bar with quick-switcher search, last-10 Recent Files (<code>Cmd/Ctrl+Shift+O</code>), drag-and-drop opening, and clean <code>.txt</code> editing.</p>
+            <h3>Adaptive Tabs, Folder Mode &amp; Plain Text</h3>
+            <p>Open 2+ tabs with quick-switcher search, or open a folder (<code>Cmd/Ctrl+Alt+O</code>) to browse a far-left project sidebar (<code>Cmd/Ctrl+B</code>) into a clean single buffer alongside Recent Files (<code>Cmd/Ctrl+Shift+O</code>), drag-and-drop, and <code>.txt</code> editing.</p>
           </article>
           <article class="feature-card">
             <h3>Incremental Block Patching</h3>
@@ -207,8 +207,8 @@
             <p>Untrusted HTML is escaped by default (or constrained to a strict sanitized subset), local image assets are directory-confined, and updates verify Ed25519 + SHA-256 signatures.</p>
           </article>
           <article class="feature-card">
-            <h3>Atomic Saves &amp; Unsaved Guard</h3>
-            <p>Saves flush via temp-file + <code>fsync</code> + rename, crash recovery debounces writes off the typing path, <code>fsnotify</code> alerts on external edits, and dirty tabs prompt before close.</p>
+            <h3>Atomic Saves, Auto-Save &amp; Unsaved Guard</h3>
+            <p>Saves flush via temp-file + <code>fsync</code> + rename, opt-in <strong>Auto-Save Edits</strong> saves after 30 s idle or on switch-away, <code>fsnotify</code> alerts on external edits, and unsaved buffers prompt cleanly before close or switch.</p>
           </article>
           <article class="feature-card">
             <h3>Unified Desktop &amp; CLI</h3>
@@ -297,8 +297,9 @@
         </div>
 
         <div class="cli-wrap">
-          <pre class="cli-block"><code># Open files or pipe stdin directly into the desktop window
+          <pre class="cli-block"><code># Open files, folders, or pipe stdin into the window
 downright README.md docs/ARCHITECTURE.md
+downright ./docs
 cat notes.md | downright -
 
 # Export standalone offline HTML or inspect AST/security stats

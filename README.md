@@ -40,12 +40,12 @@ Most Markdown apps launch a heavyweight browser runtime that stalls opening a 40
 ### Core Capabilities
 
 - **Read, Split, Write & Focus modes:** Switch with `Cmd/Ctrl+1/2/3`, enter distraction-free **Focus Mode** for reading or writing (`Cmd/Ctrl+Shift+F` or the top-bar focus toggle), resize the hierarchical `H1`–`H6` TOC outline (`Cmd/Ctrl+\`), and configure independent **Static / Fluid** widths for Viewer and Editor (`Alt+W`).
-- **Adaptive multi-tab bar, Recent Files & Plain-Text mode:** Single-tab windows keep chrome on one compact row; opening 2+ tabs reveals a full-width slim tab bar with `Cmd/Ctrl+Shift+[/]` / `Ctrl+Tab` cycling and a filterable **All Open Tabs** switcher. Quickly reopen your last 10 **Recent Files** (`Cmd/Ctrl+Shift+O`), drop `.md` or `.txt` files directly onto the window, and edit plain text (`.txt`, `.text`, `.log`, UTF-8 files) without Markdown rendering.
+- **Adaptive multi-tab bar, Folder workspace & Plain-Text mode:** Single-tab windows keep chrome on one compact row; opening 2+ tabs reveals a full-width slim tab bar with `Cmd/Ctrl+Shift+[/]` / `Ctrl+Tab` cycling and a filterable **All Open Tabs** switcher. Or open an entire folder (`File → Open Folder…` `Cmd/Ctrl+Alt+O`, top-bar `Folder…`, `downright ./docs`, or drag-and-drop) to browse files from a theme-matched far-left project sidebar (`Cmd/Ctrl+B`) to the left of your Outline using a clean single active buffer without top-bar tab clutter. Quickly reopen your last 10 **Recent Files** (`Cmd/Ctrl+Shift+O`, auto-reopening the most recent Markdown document on launch), drop `.md` or `.txt` files directly onto the window, and edit plain text (`.txt`, `.text`, `.log`, UTF-8 files) without Markdown rendering.
 - **Image lightbox & Keyboard Shortcuts menu:** Click any standalone Markdown image for aspect-ratio-preserving zoom fitted to the window (`Esc`, `←`/`→`), and press `Cmd/Ctrl+/` (or **Help → Keyboard Shortcuts**) for the OS-aware shortcut reference modal.
-- **Four WCAG 2.2 AA themes + custom JSON:** Ships with `Alabaster`, `Charcoal`, `Sepia`, and `High Contrast`, plus live-reloaded custom themes under `<UserConfigDir>/downright/themes/`.
+- **Four WCAG 2.2 AA themes + custom JSON:** Ships with `Alabaster`, `Charcoal`, `Sepia`, and `High Contrast` (with matched native window background and initial HTML theme tokens for zero startup flash), plus live-reloaded custom themes under `<UserConfigDir>/downright/themes/`.
 - **Offline Markdown extensions, smart export & native print:** YAML frontmatter cards, GitHub callouts, bundled offline KaTeX math, strict-sandbox Mermaid SVG diagrams, escaped vs. strictly sanitized raw HTML, smart standalone `.html` export naming (`<name>.html`), and black-on-white native OS printing (`Cmd/Ctrl+P`).
 - **One-click OS `.md` takeover:** Inspect and register default handler associations for `.md`, `.markdown`, `.mdown`, and `.mkd` on macOS, Linux, and Windows inside Settings.
-- **Safe-by-default atomic saves & unsaved-changes guard:** Writes to a sibling temp file, flushes with `fsync`, persists crash-recovery `.swap.json` on a debounced background schedule (`2 s` / `5 s`), alerts on external disk edits via `fsnotify`, and prompts before closing or quitting with unsaved changes.
+- **Safe-by-default atomic saves, Auto-Save & unsaved-changes guard:** Writes to a sibling temp file, flushes with `fsync`, persists crash-recovery `.swap.json` on a debounced background schedule (`2 s` / `5 s`), supports opt-in **Auto-Save Edits** (`30 s` idle debounce + immediate save on switching away from an open file or closing), alerts on external disk edits via `fsnotify`, and prompts before closing, quitting, or switching away from modified files with unsaved changes.
 
 ---
 
@@ -88,6 +88,7 @@ The `downright` binary drives both the desktop app and headless terminal workflo
 
 ```bash
 downright README.md docs/ARCHITECTURE.md          # Open file(s) in the desktop window
+downright ./docs                                  # Open folder workspace sidebar
 cat notes.md | downright -                        # Read Markdown from stdin into a tab
 downright render SPEC.md --out spec.html          # Export standalone offline HTML
 downright check SPEC.md --json                    # Parse metrics, TOC, and blocked image count
