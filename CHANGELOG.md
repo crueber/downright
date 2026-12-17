@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-17
+
+### Fixed
+- **Linux release cross-packaging workflows:** Built `wails3@v3.1.0` with `CGO_ENABLED=0 -tags purego,gtk3` in both GitHub and Forgejo release workflows (avoiding GTK4/WebKitGTK-6 `pkg-config` errors on GTK3 Linux runners), installed `file`, `squashfs-tools`, and `desktop-file-utils` for `appimagetool`, and added a `scripts/check-repo.sh` guard.
+
 ## [0.3.2] - 2026-12-17
 
 ### Security

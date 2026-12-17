@@ -104,6 +104,13 @@ for f in .forgejo/workflows/*.yml; do
   fi
 done
 
+for f in .github/workflows/release.yml .forgejo/workflows/release.yml; do
+  [ -f "$f" ] || continue
+  if ! grep -q "CGO_ENABLED=0 go install -tags purego,gtk3 github.com/wailsapp/wails/v3/cmd/wails3@" "$f"; then
+    fail "$f must install wails3 with CGO_ENABLED=0 -tags purego,gtk3 on GTK3 Linux runners"
+  fi
+done
+
 if [ -f .forgejo/scripts/publish-release.sh ] || [ -f .forgejo/scripts/publish-release.test.mjs ]; then
   [ -x .forgejo/scripts/publish-release.sh ] || fail ".forgejo/scripts/publish-release.sh must be executable"
   [ -s .forgejo/scripts/publish-release.test.mjs ] || fail ".forgejo/scripts/publish-release.test.mjs missing or empty"

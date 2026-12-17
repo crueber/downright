@@ -49,7 +49,7 @@ jobs:
           SUDO=""
           if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
           $SUDO apt-get update
-          $SUDO apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config nsis genisoimage zip curl tar cmake build-essential zlib1g-dev
+          $SUDO apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config nsis genisoimage zip curl tar cmake build-essential zlib1g-dev file squashfs-tools desktop-file-utils
           curl -fsSL -o /tmp/nfpm.tar.gz https://github.com/goreleaser/nfpm/releases/download/v2.41.2/nfpm_2.41.2_Linux_x86_64.tar.gz
           echo "e763ba82cc844c0084b66a386ccaff801b3e655a5bb20d222c3329880ff2e958  /tmp/nfpm.tar.gz" | sha256sum -c -
           $SUDO tar -xz -C /usr/local/bin -f /tmp/nfpm.tar.gz nfpm
@@ -71,7 +71,7 @@ jobs:
           cmake --build /tmp/libdmg-hfsplus-build --target dmg-bin --parallel "$(nproc)" >/dev/null
           $SUDO install -m 0755 /tmp/libdmg-hfsplus-build/dmg/dmg /usr/local/bin/dmg
           rm -rf /tmp/libdmg-hfsplus.tar.gz /tmp/libdmg-hfsplus-src /tmp/libdmg-hfsplus-build
-          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+          CGO_ENABLED=0 go install -tags purego,gtk3 github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
           WAILS3_SRC="$(go env GOBIN)"
           if [ -z "$WAILS3_SRC" ]; then WAILS3_SRC="$(go env GOPATH)/bin"; fi
           [ -x "$WAILS3_SRC/wails3" ] || { echo "wails3 was not installed by go install" >&2; exit 1; }
