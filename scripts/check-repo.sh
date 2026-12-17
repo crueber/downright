@@ -91,6 +91,22 @@ for f in .github/workflows/*.yml .forgejo/workflows/*.yml; do
   fi
 done
 
+for f in .forgejo/workflows/*.yml; do
+  [ -e "$f" ] || continue
+  if grep -qE "^[[:space:]]*sudo " "$f"; then
+    fail "$f uses bare sudo inside container runner; guard with SUDO check"
+  fi
+  if grep -qE "^[[:space:]]*tea " "$f"; then
+    fail "$f invokes tea CLI which is not installed/authenticated in runner image"
+  fi
+done
+
+if [ -f .forgejo/scripts/publish-release.sh ] || [ -f .forgejo/scripts/publish-release.test.mjs ]; then
+  [ -x .forgejo/scripts/publish-release.sh ] || fail ".forgejo/scripts/publish-release.sh must be executable"
+  [ -s .forgejo/scripts/publish-release.test.mjs ] || fail ".forgejo/scripts/publish-release.test.mjs missing or empty"
+  node --test .forgejo/scripts/publish-release.test.mjs || fail "release publisher tests failed"
+fi
+
 # 5. Secret pattern scan (split literals so this script never self-matches)
 p_aws="AK""IA[0-9A-Z]{16}"
 p_key="BEGIN [A-Z ]*PRIVATE ""KEY"

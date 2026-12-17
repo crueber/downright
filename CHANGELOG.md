@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-17
+
+### Fixed
+- **Shut down application when last window closes:** Enabled `ApplicationShouldTerminateAfterLastWindowClosed: true` on macOS (matching Linux and Windows `DisableQuitOnLastWindowClosed: false`), coordinated last-window `WindowClosing` approval with `ShouldQuit()`, and removed the obsolete windowless Dock reopen handler (`internal/ui`).
+- **Clean Forgejo release & nightly workflows:** Replaced missing `tea` CLI calls in `.forgejo/workflows/release.yml` with an idempotent Forgejo REST API publisher (`.forgejo/scripts/publish-release.sh` with `--check` preflight, atomic asset upload/replacement, exact byte-size verification, and `workflow_dispatch` support), fixed root-`sudo` in `.forgejo/workflows/nightly.yml`, and added unit tests and `scripts/check-repo.sh` guards.
+
 ## [0.3.0] - 2026-12-16
 
 ### Added

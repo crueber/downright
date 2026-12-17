@@ -182,6 +182,64 @@ func TestCloseCoordinatorGuards(t *testing.T) {
 	}
 }
 
+func TestPlatformLifecycleOptionsTerminateOnLastWindowClosed(t *testing.T) {
+	macOpts, linuxOpts, winOpts := platformLifecycleOptions()
+	if !macOpts.ApplicationShouldTerminateAfterLastWindowClosed {
+		t.Fatal("expected macOS ApplicationShouldTerminateAfterLastWindowClosed to be true")
+	}
+	if linuxOpts.DisableQuitOnLastWindowClosed {
+		t.Fatal("expected Linux DisableQuitOnLastWindowClosed to be false")
+	}
+	if winOpts.DisableQuitOnLastWindowClosed {
+		t.Fatal("expected Windows DisableQuitOnLastWindowClosed to be false")
+	}
+}
+
+func TestCloseCoordinatorLastWindowSetsAllowQuit(t *testing.T) {
+	guard := &closeCoordinator{}
+	guard.registerWindow("win-1")
+	guard.registerWindow("win-2")
+
+	// Closing a secondary window must leave app quit guard active while dirty docs remain.
+	allow, term := guard.handleWindowClosing("win-2", 2, true)
+	if !allow || term {
+		t.Fatalf("secondary window handleWindowClosing = (allow=%v, term=%v), want (true, false)", allow, term)
+	}
+	if guard.shouldAllowQuit(true) {
+		t.Fatal("expected shouldAllowQuit(true) to remain false after closing secondary window")
+	}
+
+	// Closing the last window while dirty must cancel and keep quit disallowed.
+	allow, term = guard.handleWindowClosing("win-1", 1, true)
+	if allow || term {
+		t.Fatalf("dirty last window handleWindowClosing = (allow=%v, term=%v), want (false, false)", allow, term)
+	}
+	if guard.shouldAllowQuit(true) {
+		t.Fatal("expected shouldAllowQuit(true) to remain false when dirty last window close is cancelled")
+	}
+
+	// Once approved, closing the last dirty window must allow window close and app termination.
+	guard.allowWindow("win-1")
+	allow, term = guard.handleWindowClosing("win-1", 1, true)
+	if !allow || !term {
+		t.Fatalf("approved last window handleWindowClosing = (allow=%v, term=%v), want (true, true)", allow, term)
+	}
+	if !guard.shouldAllowQuit(true) {
+		t.Fatal("expected shouldAllowQuit(true) to be true after approved last window close")
+	}
+
+	// Closing a clean last window must also terminate the app cleanly.
+	cleanGuard := &closeCoordinator{}
+	cleanGuard.registerWindow("win-clean")
+	allow, term = cleanGuard.handleWindowClosing("win-clean", 1, false)
+	if !allow || !term {
+		t.Fatalf("clean last window handleWindowClosing = (allow=%v, term=%v), want (true, true)", allow, term)
+	}
+	if !cleanGuard.shouldAllowQuit(true) {
+		t.Fatal("expected shouldAllowQuit(true) to be true after clean last window close")
+	}
+}
+
 func TestAppServiceRecentFilesAndPruning(t *testing.T) {
 	appSvc, svc, root := newTestAppService(t)
 

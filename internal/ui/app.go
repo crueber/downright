@@ -71,6 +71,17 @@ func (c *closeCoordinator) shouldAllowWindowClose(name string, windowCount int, 
 	return false
 }
 
+func (c *closeCoordinator) handleWindowClosing(name string, windowCount int, hasDirty bool) (allow bool, terminateApp bool) {
+	if !c.shouldAllowWindowClose(name, windowCount, hasDirty) {
+		return false, false
+	}
+	if windowCount <= 1 {
+		c.allowAppQuit()
+		return true, true
+	}
+	return true, false
+}
+
 func (c *closeCoordinator) allowAppQuit() {
 	c.allowQuit.Store(true)
 }
@@ -177,7 +188,8 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 		})
 		win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 			windowCount := len(app.Window.GetAll())
-			if guard.shouldAllowWindowClose(winName, windowCount, svc.HasDirtyDocuments()) {
+			allow, _ := guard.handleWindowClosing(winName, windowCount, svc.HasDirtyDocuments())
+			if allow {
 				return
 			}
 			e.Cancel()
@@ -210,6 +222,7 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 		})
 	}
 
+	macOpts, linuxOpts, winOpts := platformLifecycleOptions()
 	app = application.New(application.Options{
 		Name:             "Downright",
 		Description:      "Snappy offline Markdown viewer and editor",
@@ -230,9 +243,9 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 				},
 			),
 		},
-		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: false,
-		},
+		Mac:     macOpts,
+		Linux:   linuxOpts,
+		Windows: winOpts,
 		ShouldQuit: func() bool {
 			if guard.shouldAllowQuit(svc.HasDirtyDocuments()) {
 				return true
@@ -350,13 +363,6 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 		populateRecentMenu(recentMenu, files, openRecentFromMenu, clearRecentFromMenu)
 		mainMenu.Update()
 		app.Event.Emit("downright:recent-files", files)
-	})
-
-	// Reopen a window when the user clicks the macOS Dock icon with all windows closed.
-	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(_ *application.ApplicationEvent) {
-		if len(app.Window.GetAll()) == 0 {
-			openNewWindow()
-		}
 	})
 
 	// Handle macOS / OS Finder file-open events
@@ -672,4 +678,16 @@ func windowThemeOptions(t theme.Theme) (bg application.RGBA, macAppearance appli
 		winTheme = application.Light
 	}
 	return bg, macAppearance, winTheme
+}
+
+func platformLifecycleOptions() (application.MacOptions, application.LinuxOptions, application.WindowsOptions) {
+	return application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: true,
+		},
+		application.LinuxOptions{
+			DisableQuitOnLastWindowClosed: false,
+		},
+		application.WindowsOptions{
+			DisableQuitOnLastWindowClosed: false,
+		}
 }
