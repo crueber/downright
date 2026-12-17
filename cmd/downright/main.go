@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/crueber/downright/internal/config"
+	"github.com/crueber/downright/internal/doc"
 	"github.com/crueber/downright/internal/markdown"
 	"github.com/crueber/downright/internal/ops"
 	"github.com/crueber/downright/internal/ui"
@@ -30,6 +32,19 @@ func main() {
 }
 
 type guiLauncher func(svc *ops.Service, opts ui.LaunchOptions) error
+
+// readStdinLimited reads at most doc.MaxDocumentBytes from stdin so unbounded piped
+// input cannot exhaust memory. Oversized input returns a clear error.
+func readStdinLimited(stdin io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(stdin, int64(doc.MaxDocumentBytes)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > doc.MaxDocumentBytes {
+		return nil, fmt.Errorf("stdin exceeds maximum document size of %d bytes", doc.MaxDocumentBytes)
+	}
+	return data, nil
+}
 
 func defaultLaunchGUI(svc *ops.Service, opts ui.LaunchOptions) error {
 	return ui.RunGUI(svc, opts)
@@ -60,9 +75,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, launchGUI gui
 	return runGUIEntry(args, stdin, stdout, stderr, launchGUI)
 }
 
-func newService(opts ops.ServiceOptions) (*ops.Service, error) {
-	return ops.NewService(opts)
-}
+var newService = ops.NewService
 
 func runGUIEntry(args []string, stdin io.Reader, stdout, stderr io.Writer, launchGUI guiLauncher) int {
 	var files []string
@@ -75,7 +88,7 @@ func runGUIEntry(args []string, stdin io.Reader, stdout, stderr io.Writer, launc
 			return exitOK
 		}
 		if a == "-" {
-			b, err := io.ReadAll(stdin)
+			b, err := readStdinLimited(stdin)
 			if err != nil {
 				fmt.Fprintf(stderr, "downright: read stdin: %v\n", err)
 				return exitErr
@@ -135,14 +148,7 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	svc, err := newService(ops.ServiceOptions{})
-	if err != nil {
-		fmt.Fprintf(stderr, "downright: %v\n", err)
-		return exitErr
-	}
-	defer func() { _ = svc.Close() }()
-
-	ver := svc.Version()
+	ver := ops.VersionString()
 	if *asJSON {
 		writeJSON(stdout, map[string]string{"version": ver})
 		return exitOK
@@ -165,14 +171,11 @@ func runThemes(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	svc, err := newService(ops.ServiceOptions{})
+	themes, err := ops.ListAvailableThemes("")
 	if err != nil {
 		fmt.Fprintf(stderr, "downright: %v\n", err)
 		return exitErr
 	}
-	defer func() { _ = svc.Close() }()
-
-	themes := svc.ListThemes()
 	if *asJSON {
 		writeJSON(stdout, themes)
 		return exitOK
@@ -206,7 +209,7 @@ func runAssoc(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	svc, err := newService(ops.ServiceOptions{})
+	svc, err := newService(ops.ServiceOptions{DisableRecovery: true, DisableThemeWatch: true})
 	if err != nil {
 		fmt.Fprintf(stderr, "downright: %v\n", err)
 		return exitErr
@@ -259,7 +262,7 @@ func runUpdate(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	svc, err := newService(ops.ServiceOptions{})
+	svc, err := newService(ops.ServiceOptions{DisableRecovery: true, DisableThemeWatch: true})
 	if err != nil {
 		fmt.Fprintf(stderr, "downright: %v\n", err)
 		return exitErr
@@ -275,10 +278,17 @@ func runUpdate(args []string, stdout, stderr io.Writer) int {
 			return exitErr
 		}
 		writeJSON(stdout, info)
+		if info.Error != "" {
+			return exitErr
+		}
 		return exitOK
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "downright update: %v\n", err)
+		return exitErr
+	}
+	if info.Error != "" {
+		fmt.Fprintf(stderr, "downright update: %s\n", info.Error)
 		return exitErr
 	}
 	fmt.Fprintf(stdout, "current=%s latest=%s available=%v (%s)\n", info.CurrentVersion, info.LatestVersion, info.Available, info.Message)
@@ -331,30 +341,27 @@ func runRender(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	target := fs.Arg(0)
-	svc, err := newService(ops.ServiceOptions{})
+	svc, err := newService(ops.ServiceOptions{DisableRecovery: true, DisableThemeWatch: true})
 	if err != nil {
 		fmt.Fprintf(stderr, "downright: %v\n", err)
 		return exitErr
 	}
 	defer func() { _ = svc.Close() }()
 
+	var exportCfg config.Config
 	if *themeID != "" {
 		if _, ok := svc.GetTheme(*themeID); !ok {
 			fmt.Fprintf(stderr, "downright render: unknown theme %q\n", *themeID)
 			return exitErr
 		}
-		cfg := svc.GetConfig()
-		cfg.Theme = *themeID
-		if _, err := svc.UpdateConfig(cfg); err != nil {
-			fmt.Fprintf(stderr, "downright render: %v\n", err)
-			return exitErr
-		}
+		exportCfg = svc.GetConfig()
+		exportCfg.Theme = *themeID
 	}
 
 	var docID string
 	var renderRes markdown.RenderResult
 	if target == "-" {
-		raw, err := io.ReadAll(stdin)
+		raw, err := readStdinLimited(stdin)
 		if err != nil {
 			fmt.Fprintf(stderr, "downright render: read stdin: %v\n", err)
 			return exitErr
@@ -367,7 +374,7 @@ func runRender(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		docID = view.Document.ID
 		renderRes = view.Render
 	} else {
-		view, err := svc.OpenFile(target)
+		view, err := svc.OpenFileNoRecent(target)
 		if err != nil {
 			fmt.Fprintf(stderr, "downright render: %v\n", err)
 			return exitErr
@@ -376,9 +383,15 @@ func runRender(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		renderRes = view.Render
 	}
 
-	htmlOut, err := svc.ExportHTML(docID)
-	if err != nil {
-		fmt.Fprintf(stderr, "downright render: %v\n", err)
+	var htmlOut string
+	var exportErr error
+	if *themeID != "" {
+		htmlOut, exportErr = svc.ExportHTMLWithConfig(docID, exportCfg)
+	} else {
+		htmlOut, exportErr = svc.ExportHTML(docID)
+	}
+	if exportErr != nil {
+		fmt.Fprintf(stderr, "downright render: %v\n", exportErr)
 		return exitErr
 	}
 
@@ -388,7 +401,7 @@ func runRender(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "downright render: %v\n", err)
 			return exitErr
 		}
-		if err := os.WriteFile(absOut, []byte(htmlOut), 0o644); err != nil {
+		if err := svc.WriteAtomicFile(absOut, []byte(htmlOut)); err != nil {
 			fmt.Fprintf(stderr, "downright render: write %s: %v\n", absOut, err)
 			return exitErr
 		}
@@ -431,7 +444,7 @@ func runCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	svc, err := newService(ops.ServiceOptions{})
+	svc, err := newService(ops.ServiceOptions{DisableRecovery: true, DisableThemeWatch: true})
 	if err != nil {
 		fmt.Fprintf(stderr, "downright: %v\n", err)
 		return exitErr
@@ -441,7 +454,7 @@ func runCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	target := fs.Arg(0)
 	var view ops.DocumentView
 	if target == "-" {
-		raw, err := io.ReadAll(stdin)
+		raw, err := readStdinLimited(stdin)
 		if err != nil {
 			fmt.Fprintf(stderr, "downright check: %v\n", err)
 			return exitErr
@@ -452,7 +465,7 @@ func runCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return exitErr
 		}
 	} else {
-		view, err = svc.OpenFile(target)
+		view, err = svc.OpenFileNoRecent(target)
 		if err != nil {
 			fmt.Fprintf(stderr, "downright check: %v\n", err)
 			return exitErr

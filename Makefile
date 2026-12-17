@@ -9,7 +9,7 @@ ifneq ($(strip $(DOWNRIGHT_UPDATE_PUBKEY_HEX)),)
 LDFLAGS += -X github.com/crueber/downright/internal/updater.UpdatePubKeyHex=$(DOWNRIGHT_UPDATE_PUBKEY_HEX)
 endif
 
-.PHONY: help dev fmt fmt-check lint test test-slow bench build check product-check repo-check \
+.PHONY: help dev fmt fmt-check lint frontend-test test test-slow bench perf-check build check product-check repo-check \
         icons social-card cli site site-check site-preview release publish
 
 help: ## List every target
@@ -31,9 +31,12 @@ fmt-check: ## Fail if Go sources are not formatted
 	fi
 	@echo "fmt-check: ok"
 
-lint: ## Run Go vet and frontend TypeScript check
+lint: ## Run Go vet and frontend Svelte/TypeScript checks
 	@go vet -tags "$(GO_TEST_TAGS)" ./...
 	@npm --prefix frontend run check
+
+frontend-test: ## Run frontend unit tests with Vitest
+	@npm --prefix frontend test
 
 test: ## Run Go unit and integration tests
 	@go test -race -tags "$(GO_TEST_TAGS)" -count=1 ./...
@@ -41,9 +44,12 @@ test: ## Run Go unit and integration tests
 test-slow: ## Run extended race stress tests across packages
 	@go test -race -tags "$(GO_TEST_TAGS)" -count=5 ./...
 
-bench: ## Run performance benchmarks (<50ms 500 KB render gate)
+bench: ## Run performance benchmarks with enforced <50ms 500 KB render gate
 	@mkdir -p reports
-	@go test -bench=BenchmarkRender500KB -benchmem ./internal/markdown | tee reports/bench.txt
+	@set -o pipefail; bash scripts/check-perf.sh | tee reports/bench.txt
+
+perf-check: ## Fail if 500 KB Markdown render exceeds the 50ms budget
+	@bash scripts/check-perf.sh
 
 build: ## Build production frontend bundle and local Go binary
 	@mkdir -p bin
@@ -51,7 +57,7 @@ build: ## Build production frontend bundle and local Go binary
 	@CGO_ENABLED=0 go build -trimpath -tags "$(GO_BUILD_TAGS)" -ldflags "$(LDFLAGS)" -o bin/downright ./cmd/downright
 	@echo "Built bin/downright"
 
-check: fmt-check lint test build repo-check product-check ## Full local & CI merge gate
+check: fmt-check lint frontend-test test perf-check build repo-check product-check ## Full local & CI merge gate
 
 repo-check: ## Verify baseline files, workflows, and hygiene
 	@bash scripts/check-repo.sh
@@ -81,11 +87,6 @@ site-preview: site ## Preview staged GitHub Pages site locally on http://127.0.0
 release: ## Cross-compile, package, self-sign, and checksum dist/
 	@bash scripts/release.sh
 
-publish: ## Verify release artifacts and checksums in dist/
-	@test -s dist/SHA256SUMS
-	@if command -v sha256sum >/dev/null 2>&1; then \
-	  cd dist && sha256sum -c SHA256SUMS; \
-	else \
-	  cd dist && shasum -a 256 -c SHA256SUMS; \
-	fi
-	@echo "publish: dist/SHA256SUMS verified"
+publish: ## Verify release artifacts, checksums, and Ed25519 signatures in dist/
+	@bash scripts/verify-release.sh dist
+	@echo "publish: dist release artifacts verified"

@@ -27,18 +27,56 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Install cross-packaging tools (nsis, genisoimage, nfpm, rcodesign)
+      - name: Validate release tag
         run: |
+          set -euo pipefail
+          if ! [[ "$DOWNRIGHT_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9._-]+)?$ ]]; then
+            echo "invalid release tag '$DOWNRIGHT_VERSION': expected vX.Y.Z" >&2
+            exit 1
+          fi
+          git rev-parse --verify "refs/tags/${DOWNRIGHT_VERSION}" >/dev/null
+      - name: Validate update signing secrets
+        env:
+          DOWNRIGHT_UPDATE_PUBKEY_HEX: ${{ secrets.DOWNRIGHT_UPDATE_PUBKEY_HEX }}
+          DOWNRIGHT_UPDATE_PRIVKEY_HEX: ${{ secrets.DOWNRIGHT_UPDATE_PRIVKEY_HEX }}
+        run: |
+          set -euo pipefail
+          [ -n "${DOWNRIGHT_UPDATE_PUBKEY_HEX:-}" ] || { echo "DOWNRIGHT_UPDATE_PUBKEY_HEX secret is required" >&2; exit 1; }
+          [ -n "${DOWNRIGHT_UPDATE_PRIVKEY_HEX:-}" ] || { echo "DOWNRIGHT_UPDATE_PRIVKEY_HEX secret is required" >&2; exit 1; }
+      - name: Install cross-packaging tools (nsis, genisoimage, dmg, nfpm, appimagetool, wails3, rcodesign)
+        run: |
+          set -euo pipefail
           SUDO=""
           if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
           $SUDO apt-get update
-          $SUDO apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config nsis genisoimage zip curl tar
+          $SUDO apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config nsis genisoimage zip curl tar cmake build-essential zlib1g-dev
           curl -fsSL -o /tmp/nfpm.tar.gz https://github.com/goreleaser/nfpm/releases/download/v2.41.2/nfpm_2.41.2_Linux_x86_64.tar.gz
           echo "e763ba82cc844c0084b66a386ccaff801b3e655a5bb20d222c3329880ff2e958  /tmp/nfpm.tar.gz" | sha256sum -c -
           $SUDO tar -xz -C /usr/local/bin -f /tmp/nfpm.tar.gz nfpm
           rm -f /tmp/nfpm.tar.gz
-          curl -fsSL https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz \
-            | $SUDO tar -xz --strip-components=1 -C /usr/local/bin apple-codesign-0.29.0-x86_64-unknown-linux-musl/rcodesign
+          curl -fsSL -o /tmp/rcodesign.tar.gz https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
+          echo "dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002  /tmp/rcodesign.tar.gz" | sha256sum -c -
+          $SUDO tar -xz --strip-components=1 -C /usr/local/bin -f /tmp/rcodesign.tar.gz apple-codesign-0.29.0-x86_64-unknown-linux-musl/rcodesign
+          rm -f /tmp/rcodesign.tar.gz
+          curl -fsSL -o /tmp/appimagetool.AppImage https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  /tmp/appimagetool.AppImage" | sha256sum -c -
+          $SUDO install -m 0755 /tmp/appimagetool.AppImage /usr/local/bin/appimagetool
+          rm -f /tmp/appimagetool.AppImage
+          curl -fsSL -o /tmp/libdmg-hfsplus.tar.gz https://github.com/planetbeing/libdmg-hfsplus/archive/7ac55ec64c96f7800d9818ce64c79670e7f02b67.tar.gz
+          echo "56fbdc48ec110966342f0ecddd6f8f89202f4143ed2a3336e42bbf88f940850c  /tmp/libdmg-hfsplus.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/libdmg-hfsplus-src
+          tar -xzf /tmp/libdmg-hfsplus.tar.gz -C /tmp/libdmg-hfsplus-src --strip-components=1
+          sed -i 's/INCLUDE(FindOpenSSL)/SET(OPENSSL_FOUND FALSE)/' /tmp/libdmg-hfsplus-src/dmg/CMakeLists.txt
+          cmake -S /tmp/libdmg-hfsplus-src -B /tmp/libdmg-hfsplus-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 >/dev/null
+          cmake --build /tmp/libdmg-hfsplus-build --target dmg-bin --parallel "$(nproc)" >/dev/null
+          $SUDO install -m 0755 /tmp/libdmg-hfsplus-build/dmg/dmg /usr/local/bin/dmg
+          rm -rf /tmp/libdmg-hfsplus.tar.gz /tmp/libdmg-hfsplus-src /tmp/libdmg-hfsplus-build
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+          WAILS3_SRC="$(go env GOBIN)"
+          if [ -z "$WAILS3_SRC" ]; then WAILS3_SRC="$(go env GOPATH)/bin"; fi
+          [ -x "$WAILS3_SRC/wails3" ] || { echo "wails3 was not installed by go install" >&2; exit 1; }
+          $SUDO install -m 0755 "$WAILS3_SRC/wails3" /usr/local/bin/wails3
+          command -v nfpm rcodesign appimagetool dmg wails3 makensis genisoimage
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
       - name: Build release artifacts
@@ -46,7 +84,31 @@ jobs:
           DOWNRIGHT_UPDATE_PUBKEY_HEX: ${{ secrets.DOWNRIGHT_UPDATE_PUBKEY_HEX }}
           DOWNRIGHT_UPDATE_PRIVKEY_HEX: ${{ secrets.DOWNRIGHT_UPDATE_PRIVKEY_HEX }}
         run: make release
-      - run: make publish
+      - name: Verify release artifacts
+        env:
+          DOWNRIGHT_UPDATE_PUBKEY_HEX: ${{ secrets.DOWNRIGHT_UPDATE_PUBKEY_HEX }}
+        run: make publish
       - run: gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes
       - run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+      - name: Verify uploaded release assets
+        run: |
+          set -euo pipefail
+          gh release view "$GITHUB_REF_NAME" --json assets > /tmp/uploaded-assets.json
+          python3 - <<'PY'
+          import json, os, sys
+          assets = json.load(open('/tmp/uploaded-assets.json'))['assets']
+          expected = {}
+          for name in sorted(os.listdir('dist')):
+              path = os.path.join('dist', name)
+              if os.path.isfile(path):
+                  expected[name] = os.path.getsize(path)
+          actual = {a['name']: a['size'] for a in assets}
+          if actual != expected:
+              missing = sorted(set(expected) - set(actual))
+              extra = sorted(set(actual) - set(expected))
+              wrong = sorted(n for n in set(expected) & set(actual) if expected[n] != actual[n])
+              print(f"uploaded asset mismatch: missing={missing} extra={extra} wrong_size={wrong}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Verified {len(expected)} uploaded release assets for {os.environ['GITHUB_REF_NAME']}")
+          PY
       - run: gh release edit "$GITHUB_REF_NAME" --draft=false

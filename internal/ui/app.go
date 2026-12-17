@@ -90,35 +90,85 @@ func (c *closeCoordinator) shouldAllowQuit(hasDirty bool) bool {
 	return c.allowQuit.Load() || !hasDirty
 }
 
-// RunGUI starts the Wails v3 desktop application over svc.
-func RunGUI(svc *ops.Service, opts LaunchOptions) error {
-	hasDesignatedDoc := opts.HasStdin
+func openStartupTargets(svc *ops.Service, opts LaunchOptions) (bool, string) {
+	handled, _, notice := openStartupTargetsDetail(svc, opts)
+	return handled, notice
+}
+
+func openStartupTargetsDetail(svc *ops.Service, opts LaunchOptions) (handled bool, preferredTabID string, notice string) {
+	var rejected []string
+	var failures []string
+
 	for _, p := range opts.Files {
 		trimmed := strings.TrimSpace(p)
 		if trimmed == "" {
 			continue
 		}
-		hasDesignatedDoc = true
 		if info, err := os.Stat(trimmed); err == nil && info.IsDir() {
-			if tree, err := svc.OpenFolder(trimmed); err == nil {
-				if firstFile := ops.PickInitialFolderFile(tree); firstFile != "" {
-					_, _ = svc.OpenFolderFile(firstFile)
+			tree, err := svc.OpenFolder(trimmed)
+			if err != nil {
+				failures = append(failures, fmt.Sprintf("%s: %v", filepath.Base(trimmed), err))
+				continue
+			}
+			handled = true
+			if firstFile := ops.PickInitialFolderFile(tree); firstFile != "" {
+				view, err := svc.OpenFolderFile(firstFile)
+				if err != nil {
+					failures = append(failures, fmt.Sprintf("%s: %v", filepath.Base(firstFile), err))
+				} else if view.Document != nil && preferredTabID == "" {
+					preferredTabID = view.Document.ID
 				}
 			}
 			continue
 		}
-		_, _ = svc.OpenFile(trimmed)
+		view, err := svc.OpenFile(trimmed)
+		if err != nil {
+			if errors.Is(err, doc.ErrUnsupportedFileType) {
+				rejected = append(rejected, filepath.Base(trimmed))
+			} else {
+				failures = append(failures, fmt.Sprintf("%s: %v", filepath.Base(trimmed), err))
+			}
+			continue
+		}
+		handled = true
+		if view.Document != nil && preferredTabID == "" {
+			preferredTabID = view.Document.ID
+		}
 	}
+
 	if opts.HasStdin {
 		title := opts.StdinTitle
 		if title == "" {
 			title = "stdin.md"
 		}
-		_, _ = svc.OpenStdin(title, opts.StdinContent)
+		view, err := svc.OpenStdin(title, opts.StdinContent)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", title, err))
+		} else {
+			handled = true
+			if view.Document != nil && preferredTabID == "" {
+				preferredTabID = view.Document.ID
+			}
+		}
 	}
 
+	var notices []string
+	if len(rejected) > 0 {
+		notices = append(notices, FormatUnsupportedDropMessage(rejected))
+	}
+	for _, failure := range failures {
+		notices = append(notices, "Unable to open "+failure)
+	}
+	return handled, preferredTabID, strings.Join(notices, " ")
+}
+
+// RunGUI starts the Wails v3 desktop application over svc.
+func RunGUI(svc *ops.Service, opts LaunchOptions) error {
+	hasDesignatedDoc, preferredTabID, startupNotice := openStartupTargetsDetail(svc, opts)
 	appSvc := NewAppService(svc)
 	appSvc.SetSkipDefaultRecent(hasDesignatedDoc)
+	appSvc.SetPreferredActiveTab(preferredTabID)
+	appSvc.SetStartupNotice(startupNotice)
 	var winSeq atomic.Int64
 	guard := &closeCoordinator{}
 

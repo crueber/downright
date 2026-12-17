@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { focusTrap } from '../lib/focusTrap';
+  import { canInstallUpdate, classifyUpdateStatus, isVerifiedUpdateAvailable } from '../lib/updatePolicy';
   import type { FileAssocStatus, MarkdownSettings, UpdateStatus } from '../lib/types';
 
   interface Props {
@@ -8,6 +9,7 @@
     fileAssoc: FileAssocStatus;
     updateStatus: UpdateStatus | null;
     checkingUpdates: boolean;
+    hasDirtyTabs?: boolean;
     isWails: boolean;
     onUpdateSetting: <K extends keyof MarkdownSettings>(key: K, value: MarkdownSettings[K]) => void;
     onRegisterAssoc: () => void;
@@ -25,6 +27,7 @@
     fileAssoc,
     updateStatus,
     checkingUpdates,
+    hasDirtyTabs = false,
     isWails,
     onUpdateSetting,
     onRegisterAssoc,
@@ -37,12 +40,7 @@
   }: Props = $props();
 
   let closeBtnEl: HTMLButtonElement | undefined = $state();
-
-  $effect(() => {
-    if (open) {
-      tick().then(() => closeBtnEl?.focus());
-    }
-  });
+  const updateKind = $derived(classifyUpdateStatus(updateStatus));
 
   function handleBackdropClick(ev: MouseEvent) {
     if (ev.target === ev.currentTarget) {
@@ -51,6 +49,7 @@
   }
 </script>
 
+<!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
   class="modal-backdrop"
   class:is-open={open}
@@ -59,13 +58,8 @@
   aria-modal="true"
   aria-labelledby="settings-title"
   tabindex="-1"
+  use:focusTrap={{ active: open, onEscape: onClose, initialFocus: () => closeBtnEl }}
   onclick={handleBackdropClick}
-  onkeydown={(ev) => {
-    if (ev.key === 'Escape') {
-      ev.stopPropagation();
-      onClose();
-    }
-  }}
 >
   <div class="settings-sheet">
     <div class="sheet-header">
@@ -186,7 +180,7 @@
         <div class="setting-row">
           <div class="setting-info">
             <span class="setting-name">Remote Images</span>
-            <span class="setting-desc">Block external URLs (0 outbound bytes) or allow proxied fetch</span>
+            <span class="setting-desc">Block external image URLs by default or allow proxied fetch</span>
           </div>
           <label class="toggle-switch">
             <input
@@ -197,6 +191,74 @@
             />
             <span class="toggle-slider"></span>
           </label>
+        </div>
+      </div>
+
+      <!-- Software Updates -->
+      <div>
+        <div class="sheet-section-label">Updates &amp; Verification</div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-name">
+              Automatic Update Checks
+              <span class="assoc-status-pill is-active" id="auto-update-default-pill">On by default</span>
+            </span>
+            <span class="setting-desc">
+              Checks GitHub Releases for signed updates about 1.5 s after launch (Ed25519 + SHA-256).
+              Currently <strong>{settings.autoCheckUpdates ? 'on' : 'off'}</strong> — turn off anytime with this toggle.
+            </span>
+          </div>
+          <label class="toggle-switch">
+            <input
+              type="checkbox"
+              id="set-auto-updates"
+              aria-label="Automatic Update Checks"
+              checked={settings.autoCheckUpdates}
+              onchange={(ev) => onUpdateSetting('autoCheckUpdates', (ev.currentTarget as HTMLInputElement).checked)}
+            />
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-name">Check for Updates</span>
+            <span class="setting-desc">
+              {#if updateKind === 'error'}
+                {updateStatus?.error}
+              {:else if updateKind === 'verified'}
+                Version {updateStatus?.latestVersion} ready to install (verified Ed25519 + SHA-256)
+              {:else if updateKind === 'unverified'}
+                Version {updateStatus?.latestVersion} could not be verified — installation disabled
+              {:else if updateKind === 'up-to-date'}
+                Up to date ({updateStatus?.currentVersion}) · checked {updateStatus?.checkedAt}
+              {:else}
+                Verify release artifact Ed25519 signature &amp; SHA-256 digest
+              {/if}
+            </span>
+          </div>
+          <div class="assoc-action-wrap">
+            {#if isVerifiedUpdateAvailable(updateStatus)}
+              <button
+                type="button"
+                class="assoc-btn"
+                disabled={updateStatus?.installing || !canInstallUpdate(updateStatus, hasDirtyTabs)}
+                title={hasDirtyTabs ? 'Save or close dirty tabs before installing update' : 'Install verified update and restart'}
+                onclick={onInstallUpdate}
+              >
+                {updateStatus?.installing ? 'Installing…' : 'Install'}
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="assoc-btn is-registered"
+              id="btn-check-updates"
+              disabled={checkingUpdates}
+              onclick={onCheckUpdates}
+            >
+              {checkingUpdates ? 'Checking…' : 'Check for Updates'}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -443,56 +505,6 @@
         </div>
       </div>
 
-      <!-- Software Updates -->
-      <div>
-        <div class="sheet-section-label">Updates &amp; Verification</div>
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-name">Automatic Update Checks</span>
-            <span class="setting-desc">Periodically check signed releases (opt-in, Ed25519 verified)</span>
-          </div>
-          <label class="toggle-switch">
-            <input
-              type="checkbox"
-              id="set-auto-updates"
-              checked={settings.autoCheckUpdates}
-              onchange={(ev) => onUpdateSetting('autoCheckUpdates', (ev.currentTarget as HTMLInputElement).checked)}
-            />
-            <span class="toggle-slider"></span>
-          </label>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-name">Check for Updates</span>
-            <span class="setting-desc">
-              {#if updateStatus?.error}
-                {updateStatus.error}
-              {:else if updateStatus?.available}
-                Version {updateStatus.latestVersion} ready to install
-              {:else if updateStatus?.checkedAt}
-                Up to date ({updateStatus.currentVersion}) · checked {updateStatus.checkedAt}
-              {:else}
-                Verify release manifest signature &amp; SHA-256 digest
-              {/if}
-            </span>
-          </div>
-          <div class="assoc-action-wrap">
-            {#if updateStatus?.available}
-              <button type="button" class="assoc-btn" onclick={onInstallUpdate}>Install</button>
-            {/if}
-            <button
-              type="button"
-              class="assoc-btn is-registered"
-              id="btn-check-updates"
-              disabled={checkingUpdates}
-              onclick={onCheckUpdates}
-            >
-              {checkingUpdates ? 'Checking…' : 'Check for Updates'}
-            </button>
-          </div>
-        </div>
-      </div>
       <!-- Diagnostics & Benchmarks -->
       <div>
         <div class="sheet-section-label">Diagnostics &amp; Benchmarks</div>
@@ -520,7 +532,7 @@
 
     <div class="sheet-footer">
       <div class="sheet-footer-left">
-        <span>All settings apply live &middot; 100% offline</span>
+        <span>All settings apply live &middot; No telemetry or accounts</span>
         <button type="button" class="sheet-link-btn" id="btn-settings-shortcuts" onclick={onOpenShortcuts}>
           Keyboard Shortcuts
         </button>

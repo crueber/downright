@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { tick } from 'svelte';
   import { SHORTCUT_GROUPS, formatShortcutCompact, formatShortcutKeys, isMacPlatform } from '../lib/shortcuts';
+  import { focusTrap } from '../lib/focusTrap';
 
   interface Props {
     open: boolean;
@@ -14,12 +14,6 @@
 
   let closeBtnEl: HTMLButtonElement | undefined = $state();
 
-  $effect(() => {
-    if (open) {
-      tick().then(() => closeBtnEl?.focus());
-    }
-  });
-
   function handleBackdropClick(ev: MouseEvent) {
     if (ev.target === ev.currentTarget) {
       onClose();
@@ -27,6 +21,7 @@
   }
 </script>
 
+<!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
   class="modal-backdrop is-shortcuts"
   class:is-open={open}
@@ -35,13 +30,8 @@
   aria-modal="true"
   aria-labelledby="shortcuts-title"
   tabindex="-1"
+  use:focusTrap={{ active: open, onEscape: onClose, initialFocus: () => closeBtnEl }}
   onclick={handleBackdropClick}
-  onkeydown={(ev) => {
-    if (ev.key === 'Escape') {
-      ev.stopPropagation();
-      onClose();
-    }
-  }}
 >
   <div class="shortcuts-sheet">
     <div class="sheet-header">

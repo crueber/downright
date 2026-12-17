@@ -28,7 +28,7 @@ func TestAllowListTransport(t *testing.T) {
 	extraHost := strings.TrimPrefix(okServer.URL, "https://")
 	tr := &AllowListTransport{
 		Base:             okServer.Client().Transport,
-		ExtraAllowedHost: extraHost,
+		extraAllowedHost: extraHost,
 	}
 	client := &http.Client{Transport: tr}
 
@@ -162,11 +162,57 @@ func TestClientSignedUpdateVerification(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Check failed: %v", err)
 		}
-		if info.Verified {
-			t.Fatalf("expected Verified=false when .sig is stripped")
+		if info.Available || info.Verified || info.Error == "" {
+			t.Fatalf("expected Available=false, Verified=false, and explicit error when .sig is stripped: %+v", info)
 		}
 		if err := c.Apply(context.Background(), nil); err == nil {
 			t.Fatal("expected Apply to fail closed when PublicKey is set and .sig is stripped")
+		}
+	})
+
+	t.Run("invalid Ed25519 signature fails closed and is not offered", func(t *testing.T) {
+		badSig := make([]byte, ed25519.SignatureSize)
+		srv := newMockReleaseServer(t, releaseFixture{
+			tag:          "v0.2.0",
+			assetName:    assetName,
+			assetBody:    validPayload,
+			checksumsTxt: fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), assetName),
+			sigHex:       hex.EncodeToString(badSig),
+			includeSig:   true,
+		})
+		defer srv.Close()
+
+		c := newTestClient(t, srv, pubHex, "/Applications/Downright.app/Contents/MacOS/Downright")
+		info, err := c.Check(context.Background())
+		if err != nil {
+			t.Fatalf("Check failed: %v", err)
+		}
+		if info.Available || info.Verified || info.Error == "" {
+			t.Fatalf("expected unverified update to be unavailable with explicit error: %+v", info)
+		}
+		if err := c.Apply(context.Background(), nil); err == nil {
+			t.Fatal("expected Apply to fail closed on invalid signature")
+		}
+	})
+
+	t.Run("malformed signature sidecar fails check", func(t *testing.T) {
+		srv := newMockReleaseServer(t, releaseFixture{
+			tag:          "v0.2.0",
+			assetName:    assetName,
+			assetBody:    validPayload,
+			checksumsTxt: fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), assetName),
+			sigHex:       "not-valid-hex-or-length",
+			includeSig:   true,
+		})
+		defer srv.Close()
+
+		c := newTestClient(t, srv, pubHex, "/Applications/Downright.app/Contents/MacOS/Downright")
+		info, err := c.Check(context.Background())
+		if err == nil {
+			t.Fatal("expected Check to error on malformed signature sidecar")
+		}
+		if info.Available || info.Verified {
+			t.Fatalf("expected malformed signature not to be offered: %+v", info)
 		}
 	})
 
@@ -191,6 +237,56 @@ func TestClientSignedUpdateVerification(t *testing.T) {
 			t.Fatal("expected Apply to refuse managed installation")
 		}
 	})
+}
+
+func TestClientPublicKeyConfigurationFailsClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		key  string
+	}{
+		{name: "empty key", key: ""},
+		{name: "non-hex key", key: "zzzz"},
+		{name: "short key", key: "abcd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := NewClient(Options{
+				CurrentVersion: "0.1.0-dev",
+				PublicKeyHex:   tc.key,
+				SkipRestart:    true,
+			})
+			if tc.key == "" {
+				if err != nil {
+					t.Fatalf("empty key should construct a fail-closed client, got error: %v", err)
+				}
+				// Avoid relying on UpdatePubKeyHex build-time ldflags.
+				c, err := NewClient(Options{
+					CurrentVersion: "0.1.0-dev",
+					PublicKeyHex:   " ",
+					SkipRestart:    true,
+				})
+				if err != nil {
+					t.Fatalf("NewClient blank key failed: %v", err)
+				}
+				if len(c.pubKey) != 0 {
+					t.Fatal("expected no public key to be configured")
+				}
+				info, err := c.Check(context.Background())
+				if err != nil {
+					t.Fatalf("Check should return an explicit failure state, not an error: %v", err)
+				}
+				if info.Available || info.Verified || info.Error == "" {
+					t.Fatalf("expected fail-closed Check result without key: %+v", info)
+				}
+				if err := c.Apply(context.Background(), nil); err == nil {
+					t.Fatal("expected Apply to fail closed without a public key")
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected NewClient to reject malformed public key %q", tc.key)
+			}
+		})
+	}
 }
 
 func TestMatchReleaseAssetAllPlatforms(t *testing.T) {
@@ -336,7 +432,7 @@ func newTestClient(t *testing.T, srv *httptest.Server, pubHex, exePath string) *
 		CurrentVersion:   "0.1.0-dev",
 		PublicKeyHex:     pubHex,
 		BaseURL:          srv.URL,
-		ExtraAllowedHost: strings.TrimPrefix(srv.URL, "https://"),
+		extraAllowedHost: strings.TrimPrefix(srv.URL, "https://"),
 		HTTPTransport:    srv.Client().Transport,
 		ExecutablePath:   exePath,
 		SkipRestart:      true,

@@ -1,5 +1,6 @@
 ; Downright NSIS Windows Installer (compiles cleanly on Linux and Windows)
 Unicode True
+!include "LogicLib.nsh"
 !ifndef VERSION
   !define VERSION "0.1.0"
 !endif
@@ -68,7 +69,19 @@ Section "Associate .md and .markdown files" SecAssoc
   WriteRegStr HKCU "Software\Classes\.mkd" "" "Downright.Markdown"
   WriteRegStr HKCU "Software\Classes\.md\OpenWithProgids" "Downright.Markdown" ""
   WriteRegStr HKCU "Software\Classes\.markdown\OpenWithProgids" "Downright.Markdown" ""
+  WriteRegStr HKCU "Software\Classes\.mdown\OpenWithProgids" "Downright.Markdown" ""
+  WriteRegStr HKCU "Software\Classes\.mkd\OpenWithProgids" "Downright.Markdown" ""
 SectionEnd
+
+!macro RemoveDownrightAssoc EXT
+  ReadRegStr $0 HKCU "Software\Classes\${EXT}" ""
+  ${If} $0 == "Downright.Markdown"
+    DeleteRegValue HKCU "Software\Classes\${EXT}" ""
+  ${EndIf}
+  DeleteRegValue HKCU "Software\Classes\${EXT}\OpenWithProgids" "Downright.Markdown"
+  DeleteRegKey /ifempty HKCU "Software\Classes\${EXT}\OpenWithProgids"
+  DeleteRegKey /ifempty HKCU "Software\Classes\${EXT}"
+!macroend
 
 Section "Uninstall"
   Delete "$SMPROGRAMS\Downright\Downright.lnk"
@@ -79,8 +92,13 @@ Section "Uninstall"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 
+  ; Remove the ProgID, registered application, capabilities, and our Markdown associations without clobbering another handler.
   DeleteRegKey HKCU "Software\Classes\Downright.Markdown"
   DeleteRegValue HKCU "Software\RegisteredApplications" "Downright"
   DeleteRegKey HKCU "Software\Downright"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Downright"
+  !insertmacro RemoveDownrightAssoc ".md"
+  !insertmacro RemoveDownrightAssoc ".markdown"
+  !insertmacro RemoveDownrightAssoc ".mdown"
+  !insertmacro RemoveDownrightAssoc ".mkd"
 SectionEnd

@@ -3,7 +3,9 @@ Copyright (c) 2026 Christopher Rueber
 Licensed under the MIT License (see LICENSE).
 
 This product bundles or links the following third-party open-source packages.
-All listed dependencies use permissive licenses (MIT, BSD-3-Clause, or Apache-2.0).
+All listed direct dependencies use permissive licenses (MIT, BSD-3-Clause, or
+Apache-2.0). Transitive frontend dependency licenses are verified against the
+allowlist in scripts/check-licenses.sh.
 
 ================================================================================
 Go Modules (go.mod)
@@ -36,6 +38,10 @@ Go Modules (go.mod)
 - github.com/yuin/goldmark v1.8.8
   License: MIT
   URL: https://github.com/yuin/goldmark
+
+- golang.org/x/net v0.60.0
+  License: BSD-3-Clause
+  URL: https://pkg.go.dev/golang.org/x/net
 
 - golang.org/x/sys v0.51.0
   License: BSD-3-Clause
@@ -108,3 +114,11 @@ Frontend Packages (frontend/package.json)
 - vite 6.4.6 (build-time)
   License: MIT
   URL: https://vite.dev/
+
+- svelte-check 4.8.1 (build-time)
+  License: MIT
+  URL: https://github.com/sveltejs/language-tools/tree/master/packages/svelte-check
+
+- vitest 5.1.2 (build-time)
+  License: MIT
+  URL: https://vitest.dev/

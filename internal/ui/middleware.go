@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	stdhtml "html"
+	"io"
 	"net/http"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -135,24 +137,6 @@ func SecurityMiddlewareWithTheme(
 	}
 }
 
-func safeBootCSSValue(raw string) string {
-	v := strings.TrimSpace(raw)
-	if v == "" {
-		return ""
-	}
-	lower := strings.ToLower(v)
-	if strings.ContainsAny(v, "<>{};\r\n\\") ||
-		strings.Contains(v, "/*") ||
-		strings.Contains(v, "*/") ||
-		strings.Contains(lower, "url(") ||
-		strings.Contains(lower, "@import") ||
-		strings.Contains(lower, "expression(") ||
-		strings.Contains(lower, "javascript:") {
-		return ""
-	}
-	return v
-}
-
 func injectInitialThemeHTML(rawHTML string, activeTheme theme.Theme, cfg config.Config) string {
 	clamped := config.Clamp(cfg)
 	themeID := strings.TrimSpace(activeTheme.ID)
@@ -167,11 +151,11 @@ func injectInitialThemeHTML(rawHTML string, activeTheme theme.Theme, cfg config.
 		defaultBg = "#18181B"
 		defaultFg = "#EBEAE4"
 	}
-	bg := safeBootCSSValue(activeTheme.Tokens["--dr-bg"])
+	bg := theme.SanitizeTokenValue(activeTheme.Tokens["--dr-bg"])
 	if bg == "" {
 		bg = defaultBg
 	}
-	fg := safeBootCSSValue(activeTheme.Tokens["--dr-text"])
+	fg := theme.SanitizeTokenValue(activeTheme.Tokens["--dr-text"])
 	if fg == "" {
 		fg = defaultFg
 	}
@@ -210,13 +194,13 @@ func injectInitialThemeHTML(rawHTML string, activeTheme theme.Theme, cfg config.
 	if activeTheme.Source != theme.SourceBuiltin && len(activeTheme.Tokens) > 0 {
 		keys := make([]string, 0, len(activeTheme.Tokens))
 		for k := range activeTheme.Tokens {
-			if strings.HasPrefix(k, "--dr-") || strings.HasPrefix(k, "--tok-") {
+			if theme.IsSemanticTokenKey(k) {
 				keys = append(keys, k)
 			}
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if safe := safeBootCSSValue(activeTheme.Tokens[k]); safe != "" {
+			if safe := theme.SanitizeTokenValue(activeTheme.Tokens[k]); safe != "" {
 				css.WriteByte(';')
 				css.WriteString(k)
 				css.WriteByte(':')
@@ -231,7 +215,7 @@ func injectInitialThemeHTML(rawHTML string, activeTheme theme.Theme, cfg config.
 	css.WriteString(";}")
 
 	bootStyle := `<style id="dr-boot-theme">` + css.String() + `</style>`
-	out := htmlOpenTagRe.ReplaceAllString(rawHTML, htmlTag)
+	out := htmlOpenTagRe.ReplaceAllLiteralString(rawHTML, htmlTag)
 	if idx := strings.Index(strings.ToLower(out), "</head>"); idx != -1 {
 		out = out[:idx] + bootStyle + out[idx:]
 	}
@@ -253,13 +237,54 @@ func serveLocalAsset(resolver AssetResolver, w http.ResponseWriter, r *http.Requ
 
 	resolved, err := resolver.ResolveLocalAsset(docID, relPath)
 	if err != nil {
-		if errors.Is(err, doc.ErrUnsafeAssetPath) {
-			http.Error(w, "forbidden asset path", http.StatusForbidden)
-			return
-		}
-		http.Error(w, "asset not found", http.StatusNotFound)
+		writeAssetError(w, err)
 		return
 	}
+	f, info, err := doc.OpenValidatedAsset(resolved)
+	if err != nil {
+		writeAssetError(w, err)
+		return
+	}
+	defer f.Close()
 
-	http.ServeFile(w, r, resolved)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if ct := assetContentType(f.Name()); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	if strings.EqualFold(filepath.Ext(f.Name()), ".svg") {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	}
+	http.ServeContent(w, r, filepath.Base(f.Name()), info.ModTime(), io.NewSectionReader(f, 0, info.Size()))
+}
+
+func writeAssetError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, doc.ErrAssetTooLarge):
+		http.Error(w, "asset too large", http.StatusRequestEntityTooLarge)
+	case errors.Is(err, doc.ErrUnsafeAssetPath):
+		http.Error(w, "forbidden asset path", http.StatusForbidden)
+	default:
+		http.Error(w, "asset not found", http.StatusNotFound)
+	}
+}
+
+func assetContentType(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".avif":
+		return "image/avif"
+	case ".bmp":
+		return "image/bmp"
+	case ".svg":
+		return "image/svg+xml"
+	default:
+		return ""
+	}
 }

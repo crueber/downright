@@ -2,6 +2,8 @@ package markdown
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"html"
 	"net/url"
 	"regexp"
@@ -29,10 +31,16 @@ func buildSanitizedPolicy() *bluemonday.Policy {
 		"strong", "em", "s",
 	)
 
-	// Safe URLs on links and images
-	p.AllowURLSchemes("http", "https", "mailto")
+	// Safe URLs on links and images. Data URIs are accepted only for safe raster
+	// image URLs on <img> (never SVG and never on <a href>); post-processing below
+	// enforces the same policy again on parsed fragments.
+	p.RequireParseableURLs(true)
+	p.AllowURLSchemes("http", "https")
 	p.AllowRelativeURLs(true)
-	p.AllowDataURIImages()
+	p.AllowURLSchemeWithCustomPolicy("mailto", func(u *url.URL) bool {
+		return ValidateMailtoURL(u) == nil
+	})
+	p.AllowURLSchemeWithCustomPolicy("data", isSafeDataImageParsedURL)
 	p.AllowAttrs("href", "title", "rel").OnElements("a")
 	p.AllowAttrs("src", "alt", "title", "width", "height").OnElements("img")
 
@@ -95,7 +103,19 @@ func classifyURL(raw string, forImage bool) (cleaned string, isRemote bool, isSa
 			case "http", "https":
 				return cleaned, true, true
 			case "mailto":
-				return cleaned, false, !forImage
+				if forImage {
+					return "", false, false
+				}
+				for _, r := range strings.TrimSpace(raw) {
+					if r <= 0x20 || r == 0x7f {
+						return "", false, false
+					}
+				}
+				u, err := url.Parse(cleaned)
+				if err != nil || ValidateMailtoURL(u) != nil {
+					return "", false, false
+				}
+				return cleaned, false, true
 			case "data":
 				if forImage && isSafeDataImage(cleaned) {
 					return cleaned, false, true
@@ -120,21 +140,157 @@ func isSafeDataImage(s string) bool {
 		strings.HasPrefix(lower, "data:image/avif;")
 }
 
-func rewriteLocalAssetURL(docID, relPath string) string {
-	return "/__downright_asset__?doc=" + url.QueryEscape(docID) + "&path=" + url.QueryEscape(relPath)
+func hasDisallowedMailtoControlChars(s string, allowBodyWhitespace bool) bool {
+	for _, r := range s {
+		if allowBodyWhitespace && (r == '\n' || r == '\r' || r == '\t') {
+			continue
+		}
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
-// sanitizeBlockHTML runs bluemonday on rendered block HTML and enforces remote image blocking
-// and local asset rewriting on any surviving raw <img> tags.
+// ValidateMailtoURL enforces structural and header-injection safety for mailto: links
+// shared across Markdown rendering, HTML sanitization, and external link opening.
+func ValidateMailtoURL(u *url.URL) error {
+	if u == nil || !strings.EqualFold(u.Scheme, "mailto") || u.Host != "" || u.User != nil {
+		return errors.New("invalid mailto URL")
+	}
+	if hasDisallowedMailtoControlChars(u.Fragment, false) {
+		return errors.New("mailto URL fragment contains control characters")
+	}
+	if rawFrag, err := url.PathUnescape(u.Fragment); err != nil || hasDisallowedMailtoControlChars(rawFrag, false) {
+		return errors.New("mailto URL fragment contains control characters")
+	}
+	if u.Opaque == "" && u.RawQuery == "" {
+		return errors.New("empty mailto URL")
+	}
+	if u.Opaque != "" {
+		recipients, err := url.PathUnescape(u.Opaque)
+		if err != nil {
+			return fmt.Errorf("invalid mailto recipient: %w", err)
+		}
+		for _, r := range recipients {
+			if r <= 0x20 || r == 0x7f || r == '<' || r == '>' {
+				return errors.New("invalid mailto recipient")
+			}
+		}
+		for _, rcpt := range strings.Split(recipients, ",") {
+			at := strings.IndexByte(rcpt, '@')
+			if rcpt == "" || at <= 0 || at == len(rcpt)-1 || strings.Count(rcpt, "@") != 1 {
+				return errors.New("invalid mailto recipient")
+			}
+		}
+	}
+	if u.RawQuery != "" {
+		for _, part := range strings.Split(u.RawQuery, "&") {
+			if part == "" {
+				continue
+			}
+			rawKey, rawVal, _ := strings.Cut(part, "=")
+			key, err := url.QueryUnescape(rawKey)
+			if err != nil {
+				return fmt.Errorf("invalid mailto query key: %w", err)
+			}
+			keyTrim := strings.TrimSpace(key)
+			if keyTrim == "" || hasDisallowedMailtoControlChars(key, false) {
+				return errors.New("invalid mailto query key")
+			}
+			if strings.EqualFold(keyTrim, "attach") || strings.EqualFold(keyTrim, "attachment") {
+				return errors.New("disallowed mailto attachment parameter")
+			}
+			val, err := url.QueryUnescape(rawVal)
+			if err != nil {
+				return fmt.Errorf("invalid mailto query value: %w", err)
+			}
+			if hasDisallowedMailtoControlChars(val, strings.EqualFold(keyTrim, "body")) {
+				return errors.New("mailto URL query contains control characters")
+			}
+		}
+	}
+	return nil
+}
+
+// isSafeDataImageParsedURL applies the raster-only data URI policy to bluemonday's
+// parsed URL form. SVG data URIs are intentionally excluded everywhere.
+func isSafeDataImageParsedURL(u *url.URL) bool {
+	if u == nil || !strings.EqualFold(u.Scheme, "data") || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	lower := strings.ToLower(u.Opaque)
+	for _, prefix := range []string{
+		"image/png;base64,",
+		"image/jpeg;base64,",
+		"image/jpg;base64,",
+		"image/gif;base64,",
+		"image/webp;base64,",
+		"image/avif;base64,",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+const localAssetPath = "/__downright_asset__"
+
+func rewriteLocalAssetURL(docID, relPath string) string {
+	return localAssetPath + "?doc=" + url.QueryEscape(docID) + "&path=" + url.QueryEscape(relPath)
+}
+
+// rewriteLocalImageAssetURL always binds a local image path to docID. Pre-existing
+// /__downright_asset__ URLs (for example from raw HTML) are parsed and re-bound to
+// docID so markup cannot reference another open document's asset namespace.
+func rewriteLocalImageAssetURL(docID, raw string) (string, bool) {
+	if strings.HasPrefix(raw, localAssetPath) {
+		u, err := url.Parse(raw)
+		if err != nil || u.Path != localAssetPath {
+			return "", false
+		}
+		relPath := u.Query().Get("path")
+		if relPath == "" {
+			return "", false
+		}
+		return rewriteLocalAssetURL(docID, relPath), true
+	}
+	return rewriteLocalAssetURL(docID, raw), true
+}
+
+// sanitizeBlockHTML runs bluemonday on rendered block HTML and enforces remote image blocking,
+// link data-URL rejection, and local asset rewriting on surviving raw <img>/<a> tags.
 func sanitizeBlockHTML(blockHTML string, opts Options, stats *Stats) string {
 	clean := sanitizedHTMLPolicy.Sanitize(blockHTML)
-	if !strings.Contains(strings.ToLower(clean), "<img") {
+	lower := strings.ToLower(clean)
+	if !strings.Contains(lower, "<img") && !strings.Contains(lower, "<a") {
 		return clean
 	}
-	return postProcessSanitizedImages(clean, opts, stats)
+	return postProcessSanitizedHTML(clean, opts, stats)
 }
 
-func postProcessSanitizedImages(fragment string, opts Options, stats *Stats) string {
+func stripUnsafeAnchorAttrs(anchor *xhtml.Node) {
+	for i := 0; i < len(anchor.Attr); {
+		attr := &anchor.Attr[i]
+		if attr.Key != "href" {
+			i++
+			continue
+		}
+		cleaned := cleanURLControlChars(attr.Val)
+		if strings.HasPrefix(strings.ToLower(cleaned), "data:") {
+			anchor.Attr = append(anchor.Attr[:i], anchor.Attr[i+1:]...)
+			continue
+		}
+		if _, _, safe := classifyURL(attr.Val, false); !safe {
+			anchor.Attr = append(anchor.Attr[:i], anchor.Attr[i+1:]...)
+			continue
+		}
+		i++
+	}
+}
+
+func postProcessSanitizedHTML(fragment string, opts Options, stats *Stats) string {
 	ctxNode := &xhtml.Node{Type: xhtml.ElementNode, DataAtom: atom.Div, Data: "div"}
 	nodes, err := xhtml.ParseFragment(strings.NewReader(fragment), ctxNode)
 	if err != nil {
@@ -173,11 +329,20 @@ func postProcessSanitizedImages(fragment string, opts Options, stats *Stats) str
 					c = next
 					continue
 				}
-				if !isRemote && !strings.HasPrefix(strings.ToLower(cleaned), "data:") && !strings.HasPrefix(cleaned, "/__downright_asset__?") {
+				if !isRemote && !strings.HasPrefix(strings.ToLower(cleaned), "data:") {
+					rewritten, ok := rewriteLocalImageAssetURL(opts.DocID, cleaned)
+					if !ok {
+						n.RemoveChild(c)
+						c = next
+						continue
+					}
 					if srcIdx >= 0 {
-						c.Attr[srcIdx].Val = rewriteLocalAssetURL(opts.DocID, cleaned)
+						c.Attr[srcIdx].Val = rewritten
 					}
 				}
+			} else if c.Type == xhtml.ElementNode && c.Data == "a" {
+				stripUnsafeAnchorAttrs(c)
+				walk(c)
 			} else {
 				walk(c)
 			}

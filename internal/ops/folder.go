@@ -220,7 +220,22 @@ type folderScanState struct {
 	truncated bool
 }
 
+func resolveContainedDir(root, dirPath string) (string, bool) {
+	resolved, err := filepath.EvalSymlinks(dirPath)
+	if err != nil || !isWithinRoot(root, resolved) {
+		return "", false
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() {
+		return "", false
+	}
+	return resolved, true
+}
+
 func scanFolderTree(canonicalRoot string) (FolderTree, error) {
+	if resolvedRoot, err := filepath.EvalSymlinks(canonicalRoot); err == nil {
+		canonicalRoot = resolvedRoot
+	}
 	info, err := os.Stat(canonicalRoot)
 	if err != nil {
 		return FolderTree{}, fmt.Errorf("ops: stat folder %q: %w", canonicalRoot, err)
@@ -254,6 +269,13 @@ func scanFolderDir(state *folderScanState, dirPath, relPrefix string, depth int)
 	if depth >= maxFolderDepth {
 		return nil, nil
 	}
+	if depth > 0 {
+		contained, ok := resolveContainedDir(state.root, dirPath)
+		if !ok {
+			return nil, nil
+		}
+		dirPath = contained
+	}
 	dirEntries, err := os.ReadDir(dirPath)
 	if err != nil {
 		if depth == 0 {
@@ -278,12 +300,19 @@ func scanFolderDir(state *folderScanState, dirPath, relPrefix string, depth int)
 		}
 
 		isSymlink := entry.Type()&os.ModeSymlink != 0
+		// Never trust DirEntry.IsDir() alone: resolve each directory and verify it stays
+		// strictly inside the canonical root before recursing (skipping symlink escapes).
+		// Re-checking at scanFolderDir entry also mitigates directory-swap races.
 		if entry.IsDir() {
 			if shouldSkipFolderDir(name) {
 				continue
 			}
+			containedDir, ok := resolveContainedDir(state.root, fullPath)
+			if !ok {
+				continue
+			}
 			state.entries++
-			subChildren, err := scanFolderDir(state, fullPath, relPath, depth+1)
+			subChildren, err := scanFolderDir(state, containedDir, relPath, depth+1)
 			if err != nil {
 				continue
 			}
@@ -292,7 +321,7 @@ func scanFolderDir(state *folderScanState, dirPath, relPrefix string, depth int)
 			}
 			dirs = append(dirs, FolderNode{
 				Name:     name,
-				Path:     fullPath,
+				Path:     containedDir,
 				RelPath:  relPath,
 				IsDir:    true,
 				Children: subChildren,

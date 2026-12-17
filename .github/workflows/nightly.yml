@@ -36,7 +36,11 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
       - run: make test-slow
-      - run: make bench
+      - name: Benchmark and check 500 KB render budget
+        env:
+          # Calibrated for shared 4-vCPU ubuntu-latest runners (measured 164.15 ms/op; local M4 Max gate stays <50 ms).
+          DOWNRIGHT_PERF_BUDGET_MS: "250"
+        run: make bench
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

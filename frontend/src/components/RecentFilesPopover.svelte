@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { focusAdjacentFrom, focusElementById } from '../lib/focusTrap';
   import type { RecentFile } from '../lib/types';
 
   interface Props {
@@ -18,6 +19,8 @@
 
   let popoverEl: HTMLDivElement | undefined = $state();
 
+  const TRIGGER_ID = 'btn-recent-files';
+
   function formatParentDir(filePath: string): string {
     const normalized = filePath.replace(/\\/g, '/');
     const idx = normalized.lastIndexOf('/');
@@ -31,15 +34,16 @@
   $effect(() => {
     if (!open) return;
 
-    tick().then(() => {
+    void tick().then(() => {
+      if (!open) return;
       const firstItem = popoverEl?.querySelector<HTMLButtonElement>('.recent-open-btn');
-      firstItem?.focus();
+      (firstItem ?? popoverEl)?.focus({ preventScroll: true });
     });
 
     const handleDocClick = (ev: MouseEvent) => {
       const target = ev.target as Node | null;
       if (popoverEl && target && !popoverEl.contains(target)) {
-        const trigger = document.getElementById('btn-recent-files');
+        const trigger = document.getElementById(TRIGGER_ID);
         if (trigger && (target === trigger || trigger.contains(target))) return;
         onClose();
       }
@@ -48,20 +52,40 @@
     return () => document.removeEventListener('click', handleDocClick);
   });
 
+  function getMenuItems(): HTMLButtonElement[] {
+    if (!popoverEl) return [];
+    return Array.from(popoverEl.querySelectorAll<HTMLButtonElement>('button:not([disabled])'));
+  }
+
   function handleKeydown(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
+      ev.preventDefault();
       ev.stopPropagation();
       onClose();
+      focusElementById(TRIGGER_ID);
       return;
     }
-    if (!popoverEl || (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp')) return;
-    const items = Array.from(popoverEl.querySelectorAll<HTMLButtonElement>('.recent-open-btn'));
+    if (ev.key === 'Tab') {
+      const trigger = document.getElementById(TRIGGER_ID);
+      if (trigger instanceof HTMLElement) {
+        ev.preventDefault();
+        onClose();
+        focusAdjacentFrom(trigger, ev.shiftKey);
+      }
+      return;
+    }
+
+    const items = getMenuItems();
     if (items.length === 0) return;
-    ev.preventDefault();
     const curIdx = items.indexOf(document.activeElement as HTMLButtonElement);
-    const delta = ev.key === 'ArrowDown' ? 1 : -1;
-    const nextIdx = curIdx === -1 ? 0 : (curIdx + delta + items.length) % items.length;
-    items[nextIdx]?.focus();
+    let nextIdx = -1;
+    if (ev.key === 'ArrowDown') nextIdx = curIdx === -1 ? 0 : (curIdx + 1) % items.length;
+    else if (ev.key === 'ArrowUp') nextIdx = curIdx === -1 ? items.length - 1 : (curIdx - 1 + items.length) % items.length;
+    else if (ev.key === 'Home') nextIdx = 0;
+    else if (ev.key === 'End') nextIdx = items.length - 1;
+    if (nextIdx === -1) return;
+    ev.preventDefault();
+    items[nextIdx]?.focus({ preventScroll: true });
   }
 </script>
 
@@ -82,6 +106,7 @@
         type="button"
         class="recent-clear-btn"
         id="btn-recent-clear"
+        role="menuitem"
         onclick={onClearAll}
       >
         Clear
@@ -98,17 +123,20 @@
       No recently opened files yet. Open any local Markdown file to keep the last 10 within reach.
     </div>
   {:else}
-    <ul class="recent-list">
+    <ul class="recent-list" role="presentation">
       {#each files as file, i (file.path)}
         {@const isOpen = openPaths.has(file.path)}
         {@const parentDir = formatParentDir(file.path)}
-        <li class="recent-row" class:is-open-tab={isOpen}>
+        <li class="recent-row" class:is-open-tab={isOpen} role="none">
           <button
             type="button"
             class="recent-open-btn"
             role="menuitem"
             title={file.path}
-            onclick={() => onOpenFile(file.path)}
+            onclick={() => {
+              onOpenFile(file.path);
+              focusElementById(TRIGGER_ID);
+            }}
           >
             <span class="recent-index" aria-hidden="true">{i + 1}</span>
             <span class="recent-meta">
@@ -128,6 +156,7 @@
             class="recent-remove-btn"
             aria-label={`Remove ${file.title} from recent files`}
             title="Remove from recent files"
+            role="menuitem"
             onclick={(ev) => {
               ev.stopPropagation();
               onRemoveFile(file.path);

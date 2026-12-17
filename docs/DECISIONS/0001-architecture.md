@@ -17,7 +17,7 @@ Downright aims to replace slow Electron-based Markdown viewers/editors and cloud
    - Svelte 5 compiles away framework runtime overhead for fast mount and low memory usage.
    - CodeMirror 6 provides responsive Markdown editing, search/replace, keybindings, and large-file viewport virtualization.
 3. **Markdown Rendering & Sanitization — `goldmark` + `chroma/v2` + `bluemonday` (Go):**
-   - Heavyweight CommonMark/GFM parsing, syntax highlighting, and HTML sanitization run in compiled Go before content enters the WebView.
+   - Heavyweight CommonMark/GFM parsing, syntax highlighting, raw HTML escaping (default) / `bluemonday` sanitization (opt-in sanitized mode) run in compiled Go before content enters the WebView.
    - Large documents are delivered in AST-aligned chunks so DOM updates stay responsive.
    - `katex` and `mermaid` are bundled offline inside `frontend/dist` with zero CDN dependencies.
 4. **Canonical Store & Operation Layer (`internal/ops`):**

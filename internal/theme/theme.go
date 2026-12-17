@@ -33,15 +33,17 @@ const (
 )
 
 // Theme defines a complete Downright color palette and optional sanitized CSS overrides.
+// SchemaVersion is the documented v1 schema field; Version is retained as a legacy alias.
 type Theme struct {
-	Version   int               `json:"version" toml:"version"`
-	ID        string            `json:"id" toml:"id"`
-	Name      string            `json:"name" toml:"name"`
-	Short     string            `json:"short" toml:"short"`
-	Dark      bool              `json:"dark" toml:"dark"`
-	Tokens    map[string]string `json:"tokens" toml:"tokens"`
-	CustomCSS string            `json:"customCss" toml:"customCss"`
-	Source    string            `json:"source" toml:"-"`
+	Version       int               `json:"version" toml:"version"`
+	SchemaVersion int               `json:"schema_version,omitempty" toml:"schema_version,omitempty"`
+	ID            string            `json:"id" toml:"id"`
+	Name          string            `json:"name" toml:"name"`
+	Short         string            `json:"short" toml:"short"`
+	Dark          bool              `json:"dark" toml:"dark"`
+	Tokens        map[string]string `json:"tokens" toml:"tokens"`
+	CustomCSS     string            `json:"customCss" toml:"customCss"`
+	Source        string            `json:"source" toml:"-"`
 }
 
 // SemanticTokenKeys lists every CSS custom property expected by the Downright UI.
@@ -59,6 +61,9 @@ var SemanticTokenKeys = []string{
 	"--dr-accent-ink",
 	"--dr-accent-soft",
 	"--dr-code-bg",
+	"--dr-shadow",
+	"--dr-backdrop",
+	"--dr-lightbox-bg",
 	"--dr-note",
 	"--dr-note-bg",
 	"--dr-tip",
@@ -80,6 +85,46 @@ var SemanticTokenKeys = []string{
 	"--tok-type",
 	"--tok-add",
 	"--tok-del",
+}
+
+var semanticTokenKeySet = func() map[string]struct{} {
+	set := make(map[string]struct{}, len(SemanticTokenKeys))
+	for _, key := range SemanticTokenKeys {
+		set[key] = struct{}{}
+	}
+	return set
+}()
+
+// IsSemanticTokenKey reports whether key is one of the allowlisted Downright theme tokens.
+func IsSemanticTokenKey(key string) bool {
+	_, ok := semanticTokenKeySet[key]
+	return ok
+}
+
+const maxTokenValueBytes = 256
+
+// reSafeTokenValue restricts token values to plain CSS color/length/function syntax.
+// It excludes quotes, escapes, semicolons, braces, angle brackets, at-rules, colons,
+// and other characters that could break out of a declaration or load external resources.
+var reSafeTokenValue = regexp.MustCompile(`^[A-Za-z0-9#%.,() +\-/]+$`)
+
+// SanitizeTokenValue returns a strict-safe CSS token value, or "" if the raw value is
+// unsafe and should be rejected (callers fall back to the built-in token value).
+func SanitizeTokenValue(raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" || len(v) > maxTokenValueBytes {
+		return ""
+	}
+	if !reSafeTokenValue.MatchString(v) {
+		return ""
+	}
+	lower := strings.ToLower(v)
+	for _, forbidden := range []string{"url(", "expression(", "javascript", "vbscript", "data:", "@import", "var(", "calc("} {
+		if strings.Contains(lower, forbidden) {
+			return ""
+		}
+	}
+	return v
 }
 
 var builtinThemes = []Theme{
@@ -106,6 +151,7 @@ var builtinThemes = []Theme{
 			"--dr-code-bg":          "#F3EFE6",
 			"--dr-shadow":           "0 12px 36px rgba(28, 27, 24, 0.10), 0 2px 8px rgba(28, 27, 24, 0.05)",
 			"--dr-backdrop":         "rgba(28, 27, 24, 0.28)",
+			"--dr-lightbox-bg":      "rgba(24, 22, 19, 0.84)",
 			"--dr-note":             "#2B5B84",
 			"--dr-note-bg":          "rgba(43, 91, 132, 0.06)",
 			"--dr-tip":              "#2A6F4E",
@@ -152,6 +198,7 @@ var builtinThemes = []Theme{
 			"--dr-code-bg":          "#202026",
 			"--dr-shadow":           "0 14px 40px rgba(0, 0, 0, 0.45), 0 2px 10px rgba(0, 0, 0, 0.30)",
 			"--dr-backdrop":         "rgba(0, 0, 0, 0.55)",
+			"--dr-lightbox-bg":      "rgba(10, 10, 12, 0.88)",
 			"--dr-note":             "#7CB4E8",
 			"--dr-note-bg":          "rgba(124, 180, 232, 0.09)",
 			"--dr-tip":              "#6FD1A1",
@@ -198,6 +245,7 @@ var builtinThemes = []Theme{
 			"--dr-code-bg":          "#EAE0C8",
 			"--dr-shadow":           "0 12px 36px rgba(45, 36, 28, 0.14), 0 2px 8px rgba(45, 36, 28, 0.06)",
 			"--dr-backdrop":         "rgba(45, 36, 28, 0.34)",
+			"--dr-lightbox-bg":      "rgba(34, 26, 18, 0.86)",
 			"--dr-note":             "#2A527A",
 			"--dr-note-bg":          "rgba(42, 82, 122, 0.07)",
 			"--dr-tip":              "#286244",
@@ -244,6 +292,7 @@ var builtinThemes = []Theme{
 			"--dr-code-bg":          "#F3F4F6",
 			"--dr-shadow":           "0 12px 32px rgba(0, 0, 0, 0.22)",
 			"--dr-backdrop":         "rgba(0, 0, 0, 0.48)",
+			"--dr-lightbox-bg":      "rgba(0, 0, 0, 0.90)",
 			"--dr-note":             "#1D4ED8",
 			"--dr-note-bg":          "#EFF6FF",
 			"--dr-tip":              "#047857",
@@ -270,14 +319,16 @@ var builtinThemes = []Theme{
 }
 
 var (
-	reCSSComment    = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	reCSSHexEscape  = regexp.MustCompile(`\\([0-9a-fA-F]{1,6})\s?`)
-	reCSSCharEscape = regexp.MustCompile(`\\([^\n\r0-9a-fA-F])`)
-	reAtImport      = regexp.MustCompile(`(?im)@import\b[^;]*(?:;|$)`)
-	reExpression    = regexp.MustCompile(`(?i)\bexpression\s*\(`)
-	reBehavior      = regexp.MustCompile(`(?im)(?:-moz-binding|behavior)\s*:[^;]*(?:;|$)`)
-	reStyleClose    = regexp.MustCompile(`(?i)</\s*style\b`)
-	reCSSURL        = regexp.MustCompile(`(?is)\burl\s*\(\s*([^)]*?)\s*\)`)
+	reCSSComment          = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	reCSSLineContinuation = regexp.MustCompile(`\\(?:\r\n|\r|\n)`)
+	reCSSHexEscape        = regexp.MustCompile(`\\([0-9a-fA-F]{1,6})\s?`)
+	reCSSCharEscape       = regexp.MustCompile(`\\([^\n\r0-9a-fA-F])`)
+	reAtImport            = regexp.MustCompile(`(?im)@import\b[^;]*(?:;|$)`)
+	reExpression          = regexp.MustCompile(`(?i)\bexpression\s*\(`)
+	reBehavior            = regexp.MustCompile(`(?im)(?:-moz-binding|behavior)\s*:[^;]*(?:;|$)`)
+	reStyleClose          = regexp.MustCompile(`(?i)</\s*style\b`)
+	reCSSURL              = regexp.MustCompile(`(?is)\burl\s*\(\s*([^)]*?)\s*\)`)
+	reCSSImageSet         = regexp.MustCompile(`(?i)\b(?:-webkit-)?image-set\s*\(`)
 )
 
 // SanitizeCustomCSS strips CSS constructs capable of triggering external network requests,
@@ -302,26 +353,139 @@ func SanitizeCustomCSS(css string) string {
 		target := strings.TrimSpace(sub[1])
 		target = strings.Trim(target, `"'`)
 		target = strings.TrimSpace(target)
-		lower := strings.ToLower(target)
-		if strings.HasPrefix(lower, "http://") ||
-			strings.HasPrefix(lower, "https://") ||
-			strings.HasPrefix(lower, "//") ||
-			strings.HasPrefix(lower, "ftp://") ||
-			strings.HasPrefix(lower, "ws://") ||
-			strings.HasPrefix(lower, "wss://") ||
-			strings.HasPrefix(lower, "javascript:") ||
-			strings.HasPrefix(lower, "vbscript:") {
-			return "none /* blocked external */"
-		}
-		if strings.HasPrefix(lower, "data:") && !strings.HasPrefix(lower, "data:image/") {
-			return "none /* blocked data */"
+		if reason := blockedCSSResourceReason(target); reason != "" {
+			return reason
 		}
 		return match
 	})
+	out = sanitizeCSSImageSets(out)
 	return strings.TrimSpace(out)
 }
 
+func blockedCSSResourceReason(target string) string {
+	lower := strings.ToLower(strings.TrimSpace(target))
+	if strings.HasPrefix(lower, "http://") ||
+		strings.HasPrefix(lower, "https://") ||
+		strings.HasPrefix(lower, "//") ||
+		strings.HasPrefix(lower, "ftp://") ||
+		strings.HasPrefix(lower, "ws://") ||
+		strings.HasPrefix(lower, "wss://") ||
+		strings.HasPrefix(lower, "javascript:") ||
+		strings.HasPrefix(lower, "vbscript:") {
+		return "none /* blocked external */"
+	}
+	if strings.HasPrefix(lower, "data:") && !isSafeCSSRasterDataURL(lower) {
+		return "none /* blocked data */"
+	}
+	return ""
+}
+
+func isSafeCSSRasterDataURL(lower string) bool {
+	for _, prefix := range []string{
+		"data:image/png;",
+		"data:image/jpeg;",
+		"data:image/jpg;",
+		"data:image/gif;",
+		"data:image/webp;",
+		"data:image/avif;",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func sanitizeCSSImageSets(css string) string {
+	var b strings.Builder
+	pos := 0
+	for pos < len(css) {
+		loc := reCSSImageSet.FindStringIndex(css[pos:])
+		if loc == nil {
+			b.WriteString(css[pos:])
+			break
+		}
+		start := pos + loc[0]
+		openIdx := pos + loc[1] - 1
+		endIdx := findBalancedParenEnd(css, openIdx)
+		if endIdx < 0 {
+			b.WriteString(css[pos:start])
+			b.WriteString("none /* blocked image-set */")
+			break
+		}
+		inner := css[openIdx+1 : endIdx]
+		b.WriteString(css[pos:start])
+		if imageSetHasBlockedSource(inner) {
+			b.WriteString("none /* blocked image-set */")
+		} else {
+			b.WriteString(css[start : endIdx+1])
+		}
+		pos = endIdx + 1
+	}
+	return b.String()
+}
+
+func findBalancedParenEnd(s string, openIdx int) int {
+	depth := 0
+	var quote byte
+	for i := openIdx; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '"', '\'':
+			quote = ch
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func imageSetHasBlockedSource(inner string) bool {
+	if strings.Contains(inner, "/* blocked ") {
+		return true
+	}
+	for i := 0; i < len(inner); i++ {
+		if inner[i] != '"' && inner[i] != '\'' {
+			continue
+		}
+		q := inner[i]
+		j := i + 1
+		for j < len(inner) && inner[j] != q {
+			if inner[j] == '\\' && j+1 < len(inner) {
+				j += 2
+				continue
+			}
+			j++
+		}
+		if j >= len(inner) {
+			return true
+		}
+		candidate := inner[i+1 : j]
+		if blockedCSSResourceReason(candidate) != "" {
+			return true
+		}
+		i = j
+	}
+	return false
+}
+
 func decodeCSSSimpleEscapes(s string) string {
+	s = reCSSLineContinuation.ReplaceAllString(s, "")
 	s = reCSSHexEscape.ReplaceAllStringFunc(s, func(m string) string {
 		sub := reCSSHexEscape.FindStringSubmatch(m)
 		if len(sub) != 2 {
@@ -342,6 +506,12 @@ type Manager struct {
 	mu      sync.RWMutex
 	themes  map[string]Theme
 	order   []string
+
+	errMu   sync.Mutex
+	lastErr error
+	onError func(error)
+
+	watchWG sync.WaitGroup
 }
 
 // NewManager creates a theme Manager backed by built-in themes and optional userDir themes.
@@ -350,8 +520,47 @@ func NewManager(userDir string) *Manager {
 		userDir: userDir,
 		themes:  make(map[string]Theme),
 	}
-	_ = m.Reload()
+	if err := m.Reload(); err != nil {
+		m.reportError(err)
+	}
 	return m
+}
+
+// LastError returns the most recent theme reload or watcher error, if any.
+func (m *Manager) LastError() error {
+	m.errMu.Lock()
+	defer m.errMu.Unlock()
+	return m.lastErr
+}
+
+// SetErrorHandler installs an optional callback for theme reload/watcher errors.
+// If an error has already been recorded, fn is invoked immediately.
+func (m *Manager) SetErrorHandler(fn func(error)) {
+	m.errMu.Lock()
+	m.onError = fn
+	pending := m.lastErr
+	m.errMu.Unlock()
+	if fn != nil && pending != nil {
+		fn(pending)
+	}
+}
+
+func (m *Manager) reportError(err error) {
+	if err == nil {
+		return
+	}
+	m.errMu.Lock()
+	m.lastErr = err
+	fn := m.onError
+	m.errMu.Unlock()
+	if fn != nil {
+		fn(err)
+	}
+}
+
+// Wait blocks until all active Watch goroutines have returned after context cancellation.
+func (m *Manager) Wait() {
+	m.watchWG.Wait()
 }
 
 // ThemesDir returns the platform-standard directory for user themes.
@@ -369,11 +578,15 @@ func (m *Manager) Reload() error {
 	order := make([]string, 0, len(builtinThemes))
 
 	for _, bt := range builtinThemes {
-		next[bt.ID] = cloneTheme(bt)
-		order = append(order, bt.ID)
+		cp := cloneTheme(bt)
+		cp.Version = CurrentVersion
+		cp.SchemaVersion = CurrentVersion
+		next[cp.ID] = cp
+		order = append(order, cp.ID)
 	}
 
 	var userIDs []string
+	hadErr := false
 	if m.userDir != "" {
 		entries, err := os.ReadDir(m.userDir)
 		if err != nil {
@@ -392,6 +605,8 @@ func (m *Manager) Reload() error {
 				fullPath := filepath.Join(m.userDir, ent.Name())
 				ut, err := loadUserTheme(fullPath, ext)
 				if err != nil {
+					hadErr = true
+					m.reportError(fmt.Errorf("theme %q: %w", ent.Name(), err))
 					continue
 				}
 				// Built-in themes are authoritative by ID so user files cannot shadow them.
@@ -413,6 +628,11 @@ func (m *Manager) Reload() error {
 	m.themes = next
 	m.order = order
 	m.mu.Unlock()
+	if !hadErr {
+		m.errMu.Lock()
+		m.lastErr = nil
+		m.errMu.Unlock()
+	}
 	return nil
 }
 
@@ -443,9 +663,24 @@ func loadUserTheme(path, ext string) (Theme, error) {
 	if ut.ID == "" {
 		return Theme{}, errors.New("theme id is empty")
 	}
-	if ut.Version == 0 {
-		ut.Version = CurrentVersion
+	// Accept either the documented schema_version field or the legacy version alias.
+	// Missing versions default to v1 for backwards compatibility; conflicts and
+	// unsupported versions are rejected.
+	if ut.Version != 0 && ut.SchemaVersion != 0 && ut.Version != ut.SchemaVersion {
+		return Theme{}, fmt.Errorf("theme %q has conflicting version (%d) and schema_version (%d)", ut.ID, ut.Version, ut.SchemaVersion)
 	}
+	schemaVersion := ut.SchemaVersion
+	if schemaVersion == 0 {
+		schemaVersion = ut.Version
+	}
+	if schemaVersion == 0 {
+		schemaVersion = CurrentVersion
+	}
+	if schemaVersion != CurrentVersion {
+		return Theme{}, fmt.Errorf("theme %q uses unsupported schema_version %d (want %d)", ut.ID, schemaVersion, CurrentVersion)
+	}
+	ut.Version = CurrentVersion
+	ut.SchemaVersion = CurrentVersion
 	ut.Name = strings.TrimSpace(ut.Name)
 	if ut.Name == "" {
 		ut.Name = ut.ID
@@ -456,15 +691,21 @@ func loadUserTheme(path, ext string) (Theme, error) {
 	}
 
 	// Fill any omitted semantic tokens from the matching light/dark built-in baseline.
+	// Unknown token keys are dropped and unsafe values are ignored (keeping baseline values).
 	baseTheme := builtinThemes[0] // alabaster
 	if ut.Dark {
 		baseTheme = builtinThemes[1] // charcoal
 	}
 	merged := maps.Clone(baseTheme.Tokens)
 	for k, v := range ut.Tokens {
-		if strings.TrimSpace(v) != "" {
-			merged[k] = v
+		if !IsSemanticTokenKey(k) {
+			continue
 		}
+		safe := SanitizeTokenValue(v)
+		if safe == "" {
+			continue
+		}
+		merged[k] = safe
 	}
 	ut.Tokens = merged
 	ut.CustomCSS = SanitizeCustomCSS(ut.CustomCSS)
@@ -499,55 +740,77 @@ func (m *Manager) Get(id string) (Theme, bool) {
 }
 
 // Watch monitors userDir via fsnotify, reloads themes on changes, and invokes onChange until ctx is canceled.
+// Startup errors are returned and recorded via LastError/SetErrorHandler. Call Wait after canceling ctx to
+// deterministically join the watcher goroutine.
 func (m *Manager) Watch(ctx context.Context, onChange func()) error {
 	if m.userDir == "" {
-		return errors.New("theme manager has empty userDir")
+		err := errors.New("theme manager has empty userDir")
+		m.reportError(err)
+		return err
 	}
 	if err := os.MkdirAll(m.userDir, 0o755); err != nil {
-		return fmt.Errorf("create themes dir %q: %w", m.userDir, err)
+		err = fmt.Errorf("create themes dir %q: %w", m.userDir, err)
+		m.reportError(err)
+		return err
 	}
 
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
-		return fmt.Errorf("create fsnotify watcher: %w", err)
+		err = fmt.Errorf("create fsnotify watcher: %w", err)
+		m.reportError(err)
+		return err
 	}
 	if err := watcher.Add(m.userDir); err != nil {
 		_ = watcher.Close()
-		return fmt.Errorf("watch themes dir %q: %w", m.userDir, err)
+		err = fmt.Errorf("watch themes dir %q: %w", m.userDir, err)
+		m.reportError(err)
+		return err
 	}
 
+	m.watchWG.Add(1)
 	go func() {
+		defer m.watchWG.Done()
 		defer watcher.Close()
 		var debounce *time.Timer
 		var debounceCh <-chan time.Time
+		stopDebounce := func() {
+			if debounce != nil {
+				debounce.Stop()
+				debounce = nil
+			}
+			debounceCh = nil
+		}
+		defer stopDebounce()
 
 		for {
 			select {
 			case <-ctx.Done():
-				if debounce != nil {
-					debounce.Stop()
-				}
 				return
 			case ev, ok := <-watcher.Events:
 				if !ok {
 					return
 				}
 				if ev.Has(fsnotify.Create) || ev.Has(fsnotify.Write) || ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename) {
-					if debounce != nil {
-						debounce.Stop()
-					}
+					stopDebounce()
 					debounce = time.NewTimer(60 * time.Millisecond)
 					debounceCh = debounce.C
 				}
 			case <-debounceCh:
+				debounce = nil
 				debounceCh = nil
-				_ = m.Reload()
+				if err := m.Reload(); err != nil {
+					m.reportError(fmt.Errorf("reload themes: %w", err))
+					continue
+				}
 				if onChange != nil {
 					onChange()
 				}
-			case _, ok := <-watcher.Errors:
+			case err, ok := <-watcher.Errors:
 				if !ok {
 					return
+				}
+				if err != nil {
+					m.reportError(fmt.Errorf("theme watcher: %w", err))
 				}
 			}
 		}
@@ -559,6 +822,9 @@ func (m *Manager) Watch(ctx context.Context, onChange func()) error {
 func cloneTheme(t Theme) Theme {
 	cp := t
 	cp.Tokens = maps.Clone(t.Tokens)
+	if cp.SchemaVersion == 0 && cp.Version != 0 {
+		cp.SchemaVersion = CurrentVersion
+	}
 	return cp
 }
 

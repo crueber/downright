@@ -46,7 +46,10 @@ required_files=(
   scripts/brand-icons.sh
   scripts/social-card.sh
   scripts/check-repo.sh
+  scripts/check-licenses.sh
   scripts/release.sh
+  scripts/verify-release.sh
+  scripts/windows-metadata.sh
 )
 for f in "${required_files[@]}"; do
   need "$f"
@@ -105,6 +108,28 @@ if [ -f .forgejo/scripts/publish-release.sh ] || [ -f .forgejo/scripts/publish-r
   [ -x .forgejo/scripts/publish-release.sh ] || fail ".forgejo/scripts/publish-release.sh must be executable"
   [ -s .forgejo/scripts/publish-release.test.mjs ] || fail ".forgejo/scripts/publish-release.test.mjs missing or empty"
   node --test .forgejo/scripts/publish-release.test.mjs || fail "release publisher tests failed"
+fi
+
+if [ -f scripts/release-tools.test.mjs ]; then
+  [ -x scripts/verify-release.sh ] || fail "scripts/verify-release.sh must be executable"
+  node --test scripts/release-tools.test.mjs || fail "release tooling tests failed"
+fi
+
+if [ -s packaging/windows/info.json ]; then
+  win_version="$(node -e 'const fs=require("fs");const i=JSON.parse(fs.readFileSync("packaging/windows/info.json","utf8"));process.stdout.write((i.info&&i.info["0409"]&&i.info["0409"].ProductVersion)||(i.fixed&&i.fixed.file_version)||"")')"
+  if [ -z "$win_version" ]; then
+    fail "packaging/windows/info.json missing ProductVersion or fixed.file_version"
+  elif ! bash scripts/windows-metadata.sh --verify "$win_version" >/dev/null; then
+    fail "Windows version metadata (info.json, manifest, rsrc_windows_*.syso) is inconsistent"
+  fi
+fi
+
+# 4b. Dependency license allowlist and NOTICE coverage
+if [ -f scripts/check-licenses.sh ]; then
+  [ -x scripts/check-licenses.sh ] || fail "scripts/check-licenses.sh must be executable"
+  bash scripts/check-licenses.sh || fail "dependency license/NOTICE check failed"
+else
+  fail "missing scripts/check-licenses.sh"
 fi
 
 # 5. Secret pattern scan (split literals so this script never self-matches)

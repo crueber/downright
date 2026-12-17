@@ -220,6 +220,7 @@ export interface BootstrapState {
   fileAssoc: FileAssocStatus;
   appVersion: string;
   isWails: boolean;
+  startupNotice?: string;
 }
 
 export type MenuActionType =

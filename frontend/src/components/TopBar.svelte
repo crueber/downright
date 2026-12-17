@@ -276,7 +276,7 @@
         type="button"
         class="icon-btn theme-btn"
         id="btn-theme"
-        aria-haspopup="true"
+        aria-haspopup="menu"
         aria-expanded={themeMenuOpen}
         title="Theme & Typography"
         aria-label="Choose theme"

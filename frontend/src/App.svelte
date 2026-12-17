@@ -19,6 +19,7 @@
   import UpdateBanner from './components/UpdateBanner.svelte';
   import { bridge, classifyFileNameAndBytes, formatUnsupportedDropNotice } from './lib/bridge';
   import { formatShortcutCompact, isMacPlatform } from './lib/shortcuts';
+  import { canInstallUpdate } from './lib/updatePolicy';
   import { BUILTIN_THEMES, DEFAULT_SETTINGS, applyTheme, applyTypographyAndWidth } from './lib/theme';
   import type {
     CloseConfirmRequest,
@@ -141,6 +142,9 @@
 
   let dropNotice = $state('');
   let dropNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+  let errorNotice = $state('');
+  let errorNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+  let booted = $state(false);
   let browserDragDepth = $state(0);
   let isBrowserDragOver = $state(false);
 
@@ -201,7 +205,7 @@
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0] ?? null
   );
   const folderActive = $derived(folderTree !== null);
-  const hasTabBar = $derived(!folderActive && tabs.length >= 2);
+  const hasTabBar = $derived(tabs.length >= 2);
   const isPlainText = $derived(activeTab?.kind === 'plaintext');
   const effectiveMode = $derived<ViewMode>(isPlainText ? 'editor' : mode);
 
@@ -263,6 +267,27 @@
     dropNotice = '';
   }
 
+  function showErrorNotice(msg: string): void {
+    errorNotice = msg;
+    if (errorNoticeTimer) clearTimeout(errorNoticeTimer);
+    errorNoticeTimer = setTimeout(() => {
+      errorNotice = '';
+      errorNoticeTimer = undefined;
+    }, 8000);
+  }
+
+  function dismissErrorNotice(): void {
+    if (errorNoticeTimer) {
+      clearTimeout(errorNoticeTimer);
+      errorNoticeTimer = undefined;
+    }
+    errorNotice = '';
+  }
+
+  function describeError(err: unknown, fallback: string): string {
+    return err instanceof Error && err.message ? err.message : fallback;
+  }
+
   async function renderTab(tab: TabDocument, forceFull = false, revealLine?: number): Promise<void> {
     if (renderInFlight) {
       pendingRender = {
@@ -274,6 +299,7 @@
     }
 
     renderInFlight = true;
+    let renderFailed = false;
     try {
       let current: { tab: TabDocument; forceFull: boolean; revealLine?: number } | null = {
         tab,
@@ -282,40 +308,47 @@
       };
       while (current) {
         const { tab: currentTab, forceFull: currentForce, revealLine: currentRevealLine } = current;
-        const result = await bridge.renderDocument(
-          currentTab.id,
-          currentTab.content,
-          settings,
-          currentForce,
-          currentTab.kind ?? 'markdown'
-        );
-        currentTab.lastRender = result;
-        if (
-          currentTab.id === activeTabId &&
-          result.toc.length > 0 &&
-          !result.toc.some((h) => h.id === activeHeadingId)
-        ) {
-          activeHeadingId = result.toc[0].id;
-        }
+        try {
+          const result = await bridge.renderDocument(
+            currentTab.id,
+            currentTab.content,
+            settings,
+            currentForce,
+            currentTab.kind ?? 'markdown'
+          );
+          currentTab.lastRender = result;
+          if (
+            currentTab.id === activeTabId &&
+            result.toc.length > 0 &&
+            !result.toc.some((h) => h.id === activeHeadingId)
+          ) {
+            activeHeadingId = result.toc[0].id;
+          }
 
-        if (
-          currentTab.kind !== 'plaintext' &&
-          mode === 'split' &&
-          settings.scrollSync &&
-          currentRevealLine !== undefined &&
-          currentTab.id === activeTabId
-        ) {
-          await tick();
-          syncLockOwner = 'editor';
-          syncLockUntil = Date.now() + 200;
-          previewComp?.revealLine(currentRevealLine, editorComp?.getCursorViewportRatio() ?? 0.35);
+          if (
+            currentTab.kind !== 'plaintext' &&
+            mode === 'split' &&
+            settings.scrollSync &&
+            currentRevealLine !== undefined &&
+            currentTab.id === activeTabId
+          ) {
+            await tick();
+            syncLockOwner = 'editor';
+            syncLockUntil = Date.now() + 200;
+            previewComp?.revealLine(currentRevealLine, editorComp?.getCursorViewportRatio() ?? 0.35);
+          }
+        } catch (err) {
+          renderFailed = true;
+          pendingRender = null;
+          showErrorNotice(describeError(err, 'Unable to render document.'));
+          break;
         }
 
         current = pendingRender;
         pendingRender = null;
       }
 
-      if (findOpen && findQuery.trim()) {
+      if (!renderFailed && findOpen && findQuery.trim()) {
         await runFind(findActiveIdx);
       }
     } finally {
@@ -339,12 +372,16 @@
   ): void {
     settings = { ...settings, [key]: value };
     applyTypographyAndWidth(settings);
-    void bridge.updateConfig({ [key]: value });
+    const persist = bridge.updateConfig({ [key]: value });
+    const onPersistError = (err: unknown): void => {
+      showErrorNotice(describeError(err, 'Unable to save settings.'));
+    };
 
     if (key === 'autoSave') {
+      void persist.catch(onPersistError);
       if (value) {
         for (const t of tabs) {
-          if (t.dirty && t.path) scheduleAutoSave(t);
+          if (t.dirty && t.path && !t.externalModified) scheduleAutoSave(t);
         }
       } else {
         cancelAllAutoSaveTimers();
@@ -361,14 +398,30 @@
       'remoteImages'
     ];
     if (renderAffecting.includes(key) && activeTab) {
-      void renderTab(activeTab, true);
+      const tab = activeTab;
+      void persist
+        .then(() => renderTab(tab, true))
+        .catch(onPersistError);
+    } else {
+      void persist.catch(onPersistError);
     }
   }
 
   async function selectTheme(themeId: string): Promise<void> {
+    const prevTheme = settings.theme;
     settings = { ...settings, theme: themeId };
-    await applyActiveTheme(themeId);
-    void bridge.updateConfig({ theme: themeId });
+    try {
+      await applyActiveTheme(themeId);
+      await bridge.updateConfig({ theme: themeId });
+    } catch (err) {
+      settings = { ...settings, theme: prevTheme };
+      try {
+        await applyActiveTheme(prevTheme);
+      } catch {
+        // Keep the visible error notice from the failed update.
+      }
+      showErrorNotice(describeError(err, 'Unable to switch theme.'));
+    }
   }
 
   let lastTabCycleAt = 0;
@@ -474,7 +527,8 @@
 
   async function autoSaveTab(tab: TabDocument): Promise<boolean> {
     cancelAutoSaveTimer(tab.id);
-    if (!tab.dirty || !tab.path) return true;
+    if (!tab.dirty) return true;
+    if (!tab.path || tab.externalModified) return false;
     const existing = autoSaveInFlight.get(tab.id);
     if (existing) return existing;
 
@@ -482,7 +536,7 @@
       try {
         return await saveTab(tab, false);
       } catch (err) {
-        showDropNotice(err instanceof Error ? err.message : `Auto-save failed for ${tab.title}`);
+        showErrorNotice(describeError(err, `Auto-save failed for ${tab.title}`));
         return false;
       } finally {
         autoSaveInFlight.delete(tab.id);
@@ -494,12 +548,12 @@
 
   function scheduleAutoSave(tab: TabDocument): void {
     cancelAutoSaveTimer(tab.id);
-    if (!settings.autoSave || !tab.dirty || !tab.path) return;
+    if (!settings.autoSave || !tab.dirty || !tab.path || tab.externalModified) return;
     const targetId = tab.id;
     const timer = setTimeout(() => {
       autoSaveTimers.delete(targetId);
       const current = tabs.find((t) => t.id === targetId);
-      if (current && settings.autoSave && current.dirty && current.path) {
+      if (current && settings.autoSave && current.dirty && current.path && !current.externalModified) {
         void autoSaveTab(current);
       }
     }, AUTO_SAVE_DEBOUNCE_MS);
@@ -545,7 +599,7 @@
     const prevTab = activeTab;
     if (prevTab && prevTab.id !== id) {
       editorComp?.flushPending();
-      if (settings.autoSave && prevTab.dirty && prevTab.path) {
+      if (settings.autoSave && prevTab.dirty && prevTab.path && !prevTab.externalModified) {
         void autoSaveTab(prevTab);
       }
     }
@@ -619,7 +673,7 @@
     if (!tab) return;
 
     if (tab.dirty) {
-      if (settings.autoSave && tab.path) {
+      if (settings.autoSave && tab.path && !tab.externalModified) {
         const saved = await autoSaveTab(tab);
         if (saved) {
           if (tabs.length > 1 || folderActive) {
@@ -678,7 +732,11 @@
     if (unsavedPrompt) return;
     editorComp?.flushPending();
     let docs = mergeDirtyDocs(req.dirtyDocs ?? []);
-    if (docs.length > 0 && settings.autoSave && docs.every((d) => !d.isUntitled && Boolean(d.path))) {
+    if (
+      docs.length > 0 &&
+      settings.autoSave &&
+      docs.every((d) => !d.isUntitled && Boolean(d.path) && !tabs.find((t) => t.id === d.id)?.externalModified)
+    ) {
       let allSaved = true;
       for (const d of docs) {
         const local = tabs.find((t) => t.id === d.id);
@@ -826,81 +884,85 @@
   }
 
   async function executePendingFolderAction(action: PendingFolderAction): Promise<void> {
-    switch (action.type) {
-      case 'open-file': {
-        await closeAllActiveBuffers();
-        const doc = await bridge.openFolderFile(action.path);
-        if (!doc) return;
-        tabs = [doc];
-        selectTab(doc.id);
-        break;
-      }
-      case 'open-folder-path': {
-        const tree = await bridge.openFolder(action.path);
-        if (!tree) return;
-        await closeAllActiveBuffers();
-        folderTree = tree;
-        folderSidebarOpen = true;
-        const firstPath = pickInitialFolderFile(tree);
-        if (firstPath) {
-          const doc = await bridge.openFolderFile(firstPath);
-          tabs = doc ? [doc] : [];
-          if (doc) selectTab(doc.id);
-          else activeTabId = '';
-        } else {
-          tabs = [];
-          activeTabId = '';
+    try {
+      switch (action.type) {
+        case 'open-file': {
+          await closeAllActiveBuffers();
+          const doc = await bridge.openFolderFile(action.path);
+          if (!doc) return;
+          tabs = [doc];
+          selectTab(doc.id);
+          break;
         }
-        break;
-      }
-      case 'open-folder-tree': {
-        await closeAllActiveBuffers();
-        folderTree = action.tree;
-        folderSidebarOpen = true;
-        const firstPath = pickInitialFolderFile(action.tree);
-        if (firstPath) {
-          const doc = await bridge.openFolderFile(firstPath);
-          tabs = doc ? [doc] : [];
-          if (doc) selectTab(doc.id);
-          else activeTabId = '';
-        } else {
-          tabs = [];
-          activeTabId = '';
+        case 'open-folder-path': {
+          const tree = await bridge.openFolder(action.path);
+          if (!tree) return;
+          await closeAllActiveBuffers();
+          folderTree = tree;
+          folderSidebarOpen = true;
+          const firstPath = pickInitialFolderFile(tree);
+          if (firstPath) {
+            const doc = await bridge.openFolderFile(firstPath);
+            tabs = doc ? [doc] : [];
+            if (doc) selectTab(doc.id);
+            else activeTabId = '';
+          } else {
+            tabs = [];
+            activeTabId = '';
+          }
+          break;
         }
-        break;
+        case 'open-folder-tree': {
+          await closeAllActiveBuffers();
+          folderTree = action.tree;
+          folderSidebarOpen = true;
+          const firstPath = pickInitialFolderFile(action.tree);
+          if (firstPath) {
+            const doc = await bridge.openFolderFile(firstPath);
+            tabs = doc ? [doc] : [];
+            if (doc) selectTab(doc.id);
+            else activeTabId = '';
+          } else {
+            tabs = [];
+            activeTabId = '';
+          }
+          break;
+        }
+        case 'close-folder': {
+          await closeAllActiveBuffers();
+          await bridge.closeFolder();
+          folderTree = null;
+          folderSidebarOpen = false;
+          const fresh = await bridge.newDocument();
+          tabs = [fresh];
+          selectTab(fresh.id);
+          break;
+        }
+        case 'close-buffer': {
+          await forceCloseTab(action.tabId);
+          break;
+        }
+        case 'open-external-doc': {
+          await closeAllActiveBuffers();
+          await bridge.closeFolder();
+          folderTree = null;
+          folderSidebarOpen = false;
+          tabs = [action.doc];
+          selectTab(action.doc.id);
+          break;
+        }
+        case 'new-doc': {
+          await closeAllActiveBuffers();
+          const doc = await bridge.newDocument();
+          tabs = [doc];
+          selectTab(doc.id);
+          if (mode === 'viewer') setMode('split');
+          queueMicrotask(() => editorComp?.focus());
+          break;
+        }
       }
-      case 'close-folder': {
-        await closeAllActiveBuffers();
-        await bridge.closeFolder();
-        folderTree = null;
-        folderSidebarOpen = false;
-        const fresh = await bridge.newDocument();
-        tabs = [fresh];
-        selectTab(fresh.id);
-        break;
-      }
-      case 'close-buffer': {
-        await forceCloseTab(action.tabId);
-        break;
-      }
-      case 'open-external-doc': {
-        await closeAllActiveBuffers();
-        await bridge.closeFolder();
-        folderTree = null;
-        folderSidebarOpen = false;
-        tabs = [action.doc];
-        selectTab(action.doc.id);
-        break;
-      }
-      case 'new-doc': {
-        await closeAllActiveBuffers();
-        const doc = await bridge.newDocument();
-        tabs = [doc];
-        selectTab(doc.id);
-        if (mode === 'viewer') setMode('split');
-        queueMicrotask(() => editorComp?.focus());
-        break;
-      }
+    } catch (err) {
+      showErrorNotice(describeError(err, 'Unable to switch file or folder.'));
     }
   }
 
@@ -917,7 +979,7 @@
       return;
     }
 
-    if (settings.autoSave && dirtyTabs.every((t) => Boolean(t.path))) {
+    if (settings.autoSave && dirtyTabs.every((t) => Boolean(t.path) && !t.externalModified)) {
       let allSaved = true;
       for (const dt of dirtyTabs) {
         const ok = await autoSaveTab(dt);
@@ -954,15 +1016,23 @@
 
   async function openFolder(): Promise<void> {
     if (unsavedPrompt) return;
-    const pickedPath = await bridge.pickFolderDialog();
-    if (!pickedPath) return;
-    await runWithDepartingGuard('switch', { type: 'open-folder-path', path: pickedPath });
+    try {
+      const pickedPath = await bridge.pickFolderDialog();
+      if (!pickedPath) return;
+      await runWithDepartingGuard('switch', { type: 'open-folder-path', path: pickedPath });
+    } catch (err) {
+      showErrorNotice(describeError(err, 'Unable to open folder.'));
+    }
   }
 
   async function refreshFolderTree(): Promise<void> {
     if (!folderActive) return;
-    const tree = await bridge.refreshFolder();
-    if (tree) folderTree = tree;
+    try {
+      const tree = await bridge.refreshFolder();
+      if (tree) folderTree = tree;
+    } catch (err) {
+      showErrorNotice(describeError(err, 'Unable to refresh folder.'));
+    }
   }
 
   async function closeFolderProject(): Promise<void> {
@@ -975,11 +1045,15 @@
       await runWithDepartingGuard('switch', { type: 'new-doc' });
       return;
     }
-    const doc = await bridge.newDocument();
-    tabs = [...tabs, doc];
-    selectTab(doc.id);
-    if (mode === 'viewer') setMode('split');
-    queueMicrotask(() => editorComp?.focus());
+    try {
+      const doc = await bridge.newDocument();
+      tabs = [...tabs, doc];
+      selectTab(doc.id);
+      if (mode === 'viewer') setMode('split');
+      queueMicrotask(() => editorComp?.focus());
+    } catch (err) {
+      showErrorNotice(describeError(err, 'Unable to create document.'));
+    }
   }
 
   function openOrFocusTab(doc: TabDocument, refreshContent = false): void {
@@ -1011,11 +1085,15 @@
   }
 
   async function openFile(): Promise<void> {
-    const doc = await bridge.openFileDialog();
-    if (!doc) return;
-    openOrFocusTab(doc);
-    if (!isWails) {
-      recentFiles = await bridge.getRecentFiles();
+    try {
+      const doc = await bridge.openFileDialog();
+      if (!doc) return;
+      openOrFocusTab(doc);
+      if (!isWails) {
+        recentFiles = await bridge.getRecentFiles();
+      }
+    } catch (err) {
+      showErrorNotice(describeError(err, 'Unable to open file.'));
     }
   }
 
@@ -1060,19 +1138,31 @@
       }
     } catch (err) {
       recentError = err instanceof Error ? err.message : 'Unable to open recent file.';
-      recentFiles = await bridge.getRecentFiles();
+      try {
+        recentFiles = await bridge.getRecentFiles();
+      } catch {
+        // Keep current recent list when refresh fails after an open failure.
+      }
     }
   }
 
   async function handleRemoveRecent(path: string): Promise<void> {
     recentError = '';
-    recentFiles = await bridge.removeRecentFile(path);
+    try {
+      recentFiles = await bridge.removeRecentFile(path);
+    } catch (err) {
+      recentError = describeError(err, 'Unable to remove recent file.');
+    }
   }
 
   async function handleClearRecent(): Promise<void> {
     recentError = '';
-    await bridge.clearRecentFiles();
-    recentFiles = [];
+    try {
+      await bridge.clearRecentFiles();
+      recentFiles = [];
+    } catch (err) {
+      recentError = describeError(err, 'Unable to clear recent files.');
+    }
   }
 
   async function openStressDoc(): Promise<void> {
@@ -1081,9 +1171,13 @@
       selectTab(existing.id);
       return;
     }
-    const doc = await bridge.getStressDocument();
-    tabs = [...tabs, doc];
-    selectTab(doc.id);
+    try {
+      const doc = await bridge.getStressDocument();
+      tabs = [...tabs, doc];
+      selectTab(doc.id);
+    } catch (err) {
+      showErrorNotice(describeError(err, 'Unable to open stress document.'));
+    }
   }
 
   async function saveTab(tab: TabDocument, saveAs = false): Promise<boolean> {
@@ -1105,7 +1199,11 @@
 
   async function saveActiveTab(saveAs = false): Promise<void> {
     if (!activeTab) return;
-    await saveTab(activeTab, saveAs);
+    try {
+      await saveTab(activeTab, saveAs);
+    } catch (err) {
+      showErrorNotice(describeError(err, 'Unable to save document.'));
+    }
   }
 
   function setMode(nextMode: ViewMode): void {
@@ -1155,7 +1253,9 @@
       const next: 'fluid' | 'static' = targetFluid ? 'fluid' : 'static';
       settings = { ...settings, viewerWidth: next, editorWidth: next };
       applyTypographyAndWidth(settings);
-      void bridge.updateConfig({ viewerWidth: next, editorWidth: next });
+      void bridge
+        .updateConfig({ viewerWidth: next, editorWidth: next })
+        .catch((err) => showErrorNotice(describeError(err, 'Unable to save settings.')));
     }
   }
 
@@ -1269,16 +1369,22 @@
 
     if (effectiveMode === 'editor') {
       previewComp?.clearFindHighlights();
-      const res = await bridge.searchDocument(tab.id, tab.content, q);
-      findTotal = res.count;
-      if (res.count === 0) {
+      try {
+        const res = await bridge.searchDocument(tab.id, tab.content, q);
+        findTotal = res.count;
+        if (res.count === 0) {
+          findActiveIdx = 0;
+          return;
+        }
+        findActiveIdx = ((targetIdx % res.count) + res.count) % res.count;
+        const match = res.matches[findActiveIdx];
+        if (match) {
+          editorComp?.selectRange(match.index, match.index + q.length);
+        }
+      } catch (err) {
+        findTotal = 0;
         findActiveIdx = 0;
-        return;
-      }
-      findActiveIdx = ((targetIdx % res.count) + res.count) % res.count;
-      const match = res.matches[findActiveIdx];
-      if (match) {
-        editorComp?.selectRange(match.index, match.index + q.length);
+        showErrorNotice(describeError(err, 'Search failed.'));
       }
     } else {
       const count = previewComp?.applyFindHighlights(q, targetIdx) ?? 0;
@@ -1291,56 +1397,93 @@
     const tab = activeTab;
     if (!tab) return;
     const html = activeRender?.html ?? '';
-    await bridge.exportHtml(tab, html, settings);
+    try {
+      await bridge.exportHtml(tab, html, settings);
+    } catch (err) {
+      showErrorNotice(describeError(err, 'Unable to export HTML.'));
+    }
+  }
+
+  async function openExternalUrl(url: string): Promise<void> {
+    try {
+      await bridge.openExternalUrl(url);
+    } catch (err) {
+      showErrorNotice(describeError(err, 'Unable to open link.'));
+    }
   }
 
   function handlePrint(): void {
-    void bridge.printDocument();
+    void bridge.printDocument().catch((err) => {
+      showErrorNotice(describeError(err, 'Unable to print document.'));
+    });
   }
 
   async function handleReloadActive(): Promise<void> {
     const tab = activeTab;
     if (!tab) return;
     cancelAutoSaveTimer(tab.id);
-    const reloaded = await bridge.reloadDocument(tab.id);
-    if (reloaded) {
-      tab.content = reloaded.content;
-      tab.dirty = false;
-      tab.externalModified = false;
-      await renderTab(tab, true);
-    } else {
-      tab.externalModified = false;
+    try {
+      const reloaded = await bridge.reloadDocument(tab.id);
+      if (reloaded) {
+        tab.content = reloaded.content;
+        tab.dirty = false;
+        tab.externalModified = false;
+        await renderTab(tab, true);
+      } else {
+        tab.externalModified = false;
+      }
+    } catch (err) {
+      showErrorNotice(describeError(err, `Unable to reload ${tab.title}.`));
     }
   }
 
   async function handleRegisterAssoc(): Promise<void> {
-    fileAssoc = await bridge.registerFileAssociations();
+    try {
+      fileAssoc = await bridge.registerFileAssociations();
+    } catch (err) {
+      showErrorNotice(describeError(err, 'Unable to register file associations.'));
+    }
   }
 
   async function handleResetAssocPreview(): Promise<void> {
-    fileAssoc = await bridge.resetFileAssociationsPreview();
+    try {
+      fileAssoc = await bridge.resetFileAssociationsPreview();
+    } catch (err) {
+      showErrorNotice(describeError(err, 'Unable to reset file associations preview.'));
+    }
   }
 
   async function handleCheckUpdates(): Promise<void> {
     checkingUpdates = true;
     try {
       updateStatus = await bridge.checkForUpdates();
+    } catch (err) {
+      const message = describeError(err, 'Unable to check for updates.');
+      updateStatus = {
+        available: false,
+        currentVersion: '',
+        checkedAt: new Date().toLocaleTimeString(),
+        error: message
+      };
+      showErrorNotice(message);
     } finally {
       checkingUpdates = false;
     }
   }
 
   async function handleInstallUpdate(): Promise<void> {
-    if (!updateStatus) return;
+    if (!updateStatus || !canInstallUpdate(updateStatus, hasDirtyTabs)) return;
     updateStatus = { ...updateStatus, installing: true };
     try {
       await bridge.installUpdate();
     } catch (err) {
+      const message = describeError(err, 'Update failed');
       updateStatus = {
         ...updateStatus,
         installing: false,
-        error: err instanceof Error ? err.message : 'Update failed'
+        error: message
       };
+      showErrorNotice(message);
     }
   }
 
@@ -1787,64 +1930,75 @@
     window.addEventListener('beforeunload', handleBeforeUnload);
     document.addEventListener('keydown', handleGlobalKeydown);
 
-    const boot = await bridge.bootstrap();
-    isWails = boot.isWails;
-    settings = boot.config;
-    recentFiles = boot.recentFiles ?? [];
-    themes = boot.themes;
-    fileAssoc = boot.fileAssoc;
-    tabs = boot.tabs;
-    folderTree = boot.folder ?? null;
-    folderSidebarOpen = Boolean(boot.folder);
+    try {
+      const boot = await bridge.bootstrap();
+      isWails = boot.isWails;
+      settings = boot.config;
+      recentFiles = boot.recentFiles ?? [];
+      themes = boot.themes;
+      fileAssoc = boot.fileAssoc;
+      tabs = boot.tabs;
+      folderTree = boot.folder ?? null;
+      folderSidebarOpen = Boolean(boot.folder);
 
-    applyTypographyAndWidth(settings);
-    await applyActiveTheme(settings.theme);
-
-    const firstId = boot.activeTabId || boot.tabs[0]?.id || '';
-    if (firstId) {
-      selectTab(firstId);
-    }
-
-    unsubEvents = bridge.subscribeEvents({
-      onOpenFile(doc) {
-        openOrFocusTab(doc, true);
-      },
-      onOpenFolder(tree) {
-        const prevRoot = folderTree?.rootPath ?? null;
-        void runWithDepartingGuard('switch', { type: 'open-folder-tree', tree }, prevRoot);
-      },
-      onRecentFiles(files) {
-        recentFiles = files;
-      },
-      onExternalChange(payload) {
-        const target = tabs.find((t) => t.id === payload.id || (t.path && t.path === payload.path));
-        if (!target) return;
-        if (!target.dirty && typeof payload.content === 'string') {
-          target.content = payload.content;
-          target.externalModified = false;
-          void renderTab(target, true);
-        } else {
-          target.externalModified = true;
-        }
-      },
-      onUpdateAvailable(status) {
-        updateStatus = status;
-      },
-      onMenuAction(action) {
-        handleMenuAction(action);
-      },
-      onConfirmClose(req) {
-        void handleConfirmCloseRequest(req);
-      },
-      onDropNotice(payload) {
-        showDropNotice(payload.message);
+      applyTypographyAndWidth(settings);
+      await applyActiveTheme(settings.theme);
+      if (boot.startupNotice) {
+        showErrorNotice(boot.startupNotice);
       }
-    });
+
+      const firstId = boot.activeTabId || boot.tabs[0]?.id || '';
+      if (firstId) {
+        selectTab(firstId);
+      }
+
+      unsubEvents = bridge.subscribeEvents({
+        onOpenFile(doc) {
+          openOrFocusTab(doc, true);
+        },
+        onOpenFolder(tree) {
+          const prevRoot = folderTree?.rootPath ?? null;
+          void runWithDepartingGuard('switch', { type: 'open-folder-tree', tree }, prevRoot);
+        },
+        onRecentFiles(files) {
+          recentFiles = files;
+        },
+        onExternalChange(payload) {
+          const target = tabs.find((t) => t.id === payload.id || (t.path && t.path === payload.path));
+          if (!target) return;
+          if (!target.dirty && typeof payload.content === 'string') {
+            target.content = payload.content;
+            target.externalModified = false;
+            void renderTab(target, true);
+          } else {
+            target.externalModified = true;
+          }
+        },
+        onUpdateAvailable(status) {
+          updateStatus = status;
+        },
+        onMenuAction(action) {
+          handleMenuAction(action);
+        },
+        onConfirmClose(req) {
+          void handleConfirmCloseRequest(req);
+        },
+        onDropNotice(payload) {
+          showDropNotice(payload.message);
+        }
+      });
+    } catch (err) {
+      isWails = bridge.isWails();
+      showErrorNotice(describeError(err, 'Unable to initialize Downright.'));
+    } finally {
+      booted = true;
+    }
   });
 
   onDestroy(() => {
     cancelAllAutoSaveTimers();
     if (dropNoticeTimer) clearTimeout(dropNoticeTimer);
+    if (errorNoticeTimer) clearTimeout(errorNoticeTimer);
     window.removeEventListener('mousemove', handleWindowMouseMove);
     window.removeEventListener('mouseup', handleWindowMouseUp);
     window.removeEventListener('beforeunload', handleBeforeUnload);
@@ -1927,6 +2081,29 @@
     onInstall={() => void handleInstallUpdate()}
     onDismiss={() => (updateStatus = null)}
   />
+
+  {#if errorNotice}
+    <div class="editorial-banner is-warning" id="error-notice-banner" role="alert">
+      <div class="banner-msg">
+        <span class="banner-badge">Error</span>
+        <span>{errorNotice}</span>
+      </div>
+      <div class="banner-actions">
+        <button type="button" class="banner-btn" id="btn-error-notice-dismiss" onclick={dismissErrorNotice}>
+          Dismiss
+        </button>
+      </div>
+    </div>
+  {/if}
+
+  {#if !isWails && booted}
+    <div class="editorial-banner is-warning" id="preview-mode-banner" role="status">
+      <div class="banner-msg">
+        <span class="banner-badge">Browser Preview</span>
+        <span>Browser preview mode renders in memory only and cannot save files to disk. Run the desktop app to open and save local files.</span>
+      </div>
+    </div>
+  {/if}
 
   {#if dropNotice}
     <div class="editorial-banner is-warning" id="drop-notice-banner" role="alert">
@@ -2087,7 +2264,7 @@
           flexStyle={previewFlexStyle}
           onActiveHeadingChange={(id) => (activeHeadingId = id)}
           onScroll={handlePreviewScroll}
-          onOpenExternalUrl={(url) => void bridge.openExternalUrl(url)}
+          onOpenExternalUrl={(url) => void openExternalUrl(url)}
           onOpenImage={(images, index) => {
             lightbox = { images, index };
           }}
@@ -2169,6 +2346,7 @@
   {fileAssoc}
   {updateStatus}
   {checkingUpdates}
+  {hasDirtyTabs}
   {isWails}
   onUpdateSetting={updateSetting}
   onRegisterAssoc={() => void handleRegisterAssoc()}

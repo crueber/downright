@@ -27,11 +27,12 @@ var allowedHosts = map[string]bool{
 }
 
 // AllowListTransport enforces HTTPS and restricts outbound requests (including
-// redirects) exclusively to GitHub release hosts. ExtraAllowedHost is intended
-// strictly for local httptest servers in unit tests.
+// redirects) exclusively to GitHub release hosts. extraAllowedHost is an
+// unexported test-only hook for local httptest servers and cannot be widened
+// through production construction paths.
 type AllowListTransport struct {
 	Base             http.RoundTripper
-	ExtraAllowedHost string
+	extraAllowedHost string
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -55,8 +56,8 @@ func (t *AllowListTransport) validateURL(u *url.URL) error {
 	}
 	host := strings.ToLower(u.Host)
 	hostname := strings.ToLower(u.Hostname())
-	if t.ExtraAllowedHost != "" {
-		extra := strings.ToLower(t.ExtraAllowedHost)
+	if t.extraAllowedHost != "" {
+		extra := strings.ToLower(t.extraAllowedHost)
 		if host == extra || hostname == extra {
 			return nil
 		}

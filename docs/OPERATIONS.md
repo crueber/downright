@@ -10,6 +10,8 @@ Download the artifact for your platform from [GitHub Releases](https://github.co
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
+Each release artifact also has a detached Ed25519 signature sidecar named `<artifact>.sig` containing a signature over that artifact's raw SHA-256 digest. `SHA256SUMS` covers every artifact and `.sig` sidecar; the in-app updater verifies both the SHA-256 digest and the `.sig` signature before installing.
+
 | Platform | Artifact | Install Location |
 |---|---|---|
 | macOS (Apple Silicon / Intel) | `Downright-<version>-darwin-*.dmg` | Drag `Downright.app` to `/Applications` |
@@ -49,7 +51,7 @@ Downright never modifies or moves your `.md` files out of their original folders
 | Windows | `%AppData%\downright\` | `%AppData%\downright\themes\` |
 | Linux | `$XDG_CONFIG_HOME/downright/` (default `~/.config/downright/`) | `~/.config/downright/themes/` |
 
-To reset Downright preferences without affecting any Markdown files, remove `config.json` from the config directory above.
+The config directory holds `config.toml` (TOML preferences), `recent.json` (recent-file history), and `themes/` (custom v1 theme files). To reset Downright preferences without affecting any Markdown files, remove `config.toml` from the config directory above.
 
 ## 4. Setting `.md` as Default Handler
 
@@ -79,6 +81,6 @@ xdg-mime query default text/markdown
 
 ## 5. Updates & Rollback
 
-- **Checking for updates:** Downright makes **zero** network connections on startup. To check for a new version manually, open **Help → Check for Updates** (or run `downright update check`). The updater verifies the Ed25519 signature of `SHA256SUMS` against the embedded public key before validating download hashes.
-- **Upgrading:** Download or apply the verified release package over your existing install. Your `.md` documents and `config.json` / `themes/` directory remain intact.
+- **Checking for updates:** Automatic update checks are **enabled by default**. About 1.5 s after launch, Downright asynchronously checks allow-listed GitHub Releases for a newer signed release (never blocking startup). For the platform archive, the updater reads the expected SHA-256 digest from `SHA256SUMS`, validates the downloaded archive against that digest, and verifies the Ed25519 signature in the matching `<artifact>.sig` sidecar over the artifact's SHA-256 digest against the embedded public key; unverified or unsigned releases fail closed and are never offered. You can turn automatic checks off with one toggle in **Settings → Updates & Verification → Automatic Update Checks** (or set `autoCheckUpdates = false` in `config.toml`). Manual checks are available from **Settings → Check for Updates** or `downright update --check`.
+- **Upgrading:** Download or apply the verified release package over your existing install. Your `.md` documents and `config.toml` / `themes/` directory remain intact.
 - **Rolling back:** Reinstall the prior version's `.dmg`, installer, `.deb`/`.rpm`, or `.AppImage` from [GitHub Releases](https://github.com/crueber/downright/releases). Config schemas (`v1`) are forward-compatible and additive within a major version.

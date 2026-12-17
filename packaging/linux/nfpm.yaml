@@ -8,6 +8,15 @@ maintainer: "Christopher Rueber <https://github.com/crueber/downright>"
 description: "Snappy offline Markdown viewer and editor"
 homepage: "https://github.com/crueber/downright"
 license: "MIT"
+overrides:
+  deb:
+    depends:
+      - libgtk-3-0
+      - libwebkit2gtk-4.1-0
+  rpm:
+    depends:
+      - gtk3
+      - webkit2gtk4.1
 contents:
   - src: "${NFPM_BIN}"
     dst: "/usr/bin/downright"

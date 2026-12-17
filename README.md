@@ -31,9 +31,9 @@ Most Markdown apps launch a heavyweight browser runtime that stalls opening a 40
 
 | What matters | Measured baseline / posture |
 | --- | --- |
-| **500 KB Markdown render** | **~35 ms** full `goldmark` + `chroma/v2` + `bluemonday` pass (`< 50 ms` hard gate) |
+| **500 KB Markdown render** | **~35 ms** default `goldmark` + `chroma/v2` render pass (`< 50 ms` hard gate; raw HTML is escaped by default, optional sanitized mode adds `bluemonday`) |
 | **Preview scroll geometry** | **0 px** `scrollHeight` drift across full documents; scrollbar drags track 1:1 |
-| **Untrusted outbound traffic** | **0 bytes** — zero analytics, zero CDNs, remote images blocked by default |
+| **Untrusted outbound traffic** | **0 bytes** — zero telemetry, zero CDNs, remote images blocked by default; the only default check is the signed GitHub update check (enabled by default, one toggle in Settings) |
 | **Live Split editing** | Coalesced 16 ms / 48 ms edits + slim incremental IPC (`<= 64` changed blocks) |
 | **Desktop & CLI parity** | Every document, export, `.md` takeover, and update flows through `internal/ops` |
 
@@ -45,6 +45,7 @@ Most Markdown apps launch a heavyweight browser runtime that stalls opening a 40
 - **Four WCAG 2.2 AA themes + custom JSON:** Ships with `Alabaster`, `Charcoal`, `Sepia`, and `High Contrast` (with matched native window background and initial HTML theme tokens for zero startup flash), plus live-reloaded custom themes under `<UserConfigDir>/downright/themes/`.
 - **Offline Markdown extensions, smart export & native print:** YAML frontmatter cards, GitHub callouts, bundled offline KaTeX math, strict-sandbox Mermaid SVG diagrams, escaped vs. strictly sanitized raw HTML, smart standalone `.html` export naming (`<name>.html`), and black-on-white native OS printing (`Cmd/Ctrl+P`).
 - **One-click OS `.md` takeover:** Inspect and register default handler associations for `.md`, `.markdown`, `.mdown`, and `.mkd` on macOS, Linux, and Windows inside Settings.
+- **Signed automatic updates, on by default:** About 1.5 s after launch (never blocking startup), Downright asynchronously checks allow-listed GitHub Releases for a newer signed build and verifies the artifact's SHA-256 digest plus its Ed25519 `.sig` signature before offering an install. Turn automatic checks off anytime with the **Automatic Update Checks** toggle in Settings (`Cmd/Ctrl+,`), or trigger a manual check with `downright update --check` / **Settings → Check for Updates**.
 - **Safe-by-default atomic saves, Auto-Save & unsaved-changes guard:** Writes to a sibling temp file, flushes with `fsync`, persists crash-recovery `.swap.json` on a debounced background schedule (`2 s` / `5 s`), supports opt-in **Auto-Save Edits** (`30 s` idle debounce + immediate save on switching away from an open file or closing), alerts on external disk edits via `fsnotify`, and prompts before closing, quitting, or switching away from modified files with unsaved changes.
 
 ---
@@ -67,7 +68,7 @@ Most Markdown apps launch a heavyweight browser runtime that stalls opening a 40
 
 ## Install
 
-Pre-built binaries and installers are published on [GitHub Releases](https://github.com/crueber/downright/releases/latest) alongside `SHA256SUMS` and Ed25519 `.sig` files:
+Pre-built binaries and installers are published on [GitHub Releases](https://github.com/crueber/downright/releases/latest) alongside `SHA256SUMS` and per-artifact Ed25519 `.sig` sidecars (each signing the artifact's SHA-256 digest):
 
 - **macOS (`arm64` / `amd64`):** `.dmg` disk image or `.zip` archive (self-signed ad-hoc bundle; see [docs/OPERATIONS.md](docs/OPERATIONS.md) for Gatekeeper first-launch clearance).
 - **Linux (`amd64` / `arm64`):** `.deb`, `.rpm`, `.AppImage`, or `.tar.gz` (`gtk3` + `webkit2gtk-4.1`).
@@ -94,7 +95,7 @@ downright render SPEC.md --out spec.html          # Export standalone offline HT
 downright check SPEC.md --json                    # Parse metrics, TOC, and blocked image count
 downright themes --json                           # List built-in and user themes
 downright assoc status                            # Inspect OS .md file-handler status
-downright update --check                          # Check GitHub Releases (Ed25519 + SHA-256)
+downright update --check                          # Check GitHub Releases (SHA-256 digest + Ed25519 .sig)
 downright version                                 # Print build version
 ```
 
@@ -112,9 +113,14 @@ downright version                                 # Print build version
 
 ```bash
 make dev           # Build frontend bundle and launch Downright locally
+make fmt-check     # Verify Go formatting without modifying files
+make lint          # Run Go vet and frontend TypeScript check
 make test          # Run Go unit and integration suites with -race
-make bench         # Run 500 KB Markdown parse/sanitize/highlight benchmark (<50ms gate)
-make check         # Full local & CI gate (fmt-check, lint, test, build, repo-check, product-check)
+make perf-check    # Enforce the <50 ms 500 KB Markdown render budget
+make bench         # Run 500 KB Markdown render benchmark and write reports/bench.txt
+make check         # Full local & CI gate (fmt-check, lint, test, perf-check, build, repo-check, product-check)
+make repo-check    # Verify repository hygiene, workflows, release tooling, and license allowlist
+make product-check # Verify PRODUCT-CHECKLIST.md and static site gates
 make site-check    # Validate the static GitHub Pages site (site/)
 make site-preview  # Preview the staged site at http://127.0.0.1:8099
 make release       # Cross-compile, package (.dmg/.exe/.deb/.rpm/AppImage), and sign dist/

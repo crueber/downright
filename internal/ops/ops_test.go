@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -160,6 +161,11 @@ func TestValidateExternalURL(t *testing.T) {
 	for _, good := range []string{
 		"https://github.com/crueber/downright",
 		"http://example.com/docs",
+		"mailto:user@example.com",
+		"mailto:user@example.com?subject=Hello%20World",
+		"mailto:user@example.com?body=Line%201%0A%0ALine%202",
+		"mailto:?subject=Feedback&body=Hello%0D%0AWorld",
+		"mailto:first@example.com,second@example.com",
 	} {
 		if err := svc.ValidateExternalURL(good); err != nil {
 			t.Errorf("ValidateExternalURL(%q) unexpected error: %v", good, err)
@@ -175,10 +181,35 @@ func TestValidateExternalURL(t *testing.T) {
 		"vbscript:msgbox(1)",
 		"/relative/path",
 		"https://",
+		"https://example.com/white space",
+		"mailto:",
+		"mailto:not-an-email",
+		"mailto:@example.com",
+		"mailto:user@",
+		"mailto:foo@bar@baz.com",
+		"mailto:user@example.com\r\nBcc:evil@example.com",
+		"mailto:user@example.com?attach=/etc/passwd",
+		"mailto:user@example.com?attachment=/etc/passwd",
+		"mailto:user@example.com?subject=line%0Abreak",
+		"mailto:user@example.com#frag%0A",
+		"mailto://user@example.com",
+		"mailto:user name@example.com",
+		"mailto:user@example.com%0d%0aBcc:evil@example.com",
 	} {
 		if err := svc.ValidateExternalURL(bad); err == nil {
 			t.Errorf("ValidateExternalURL(%q) expected error, got nil", bad)
 		}
+	}
+}
+
+func TestNormalizeExternalURLTrimsMailto(t *testing.T) {
+	svc, _ := newIsolatedService(t)
+	got, err := svc.NormalizeExternalURL("  mailto:user@example.com?subject=Hello%20World  ")
+	if err != nil {
+		t.Fatalf("NormalizeExternalURL mailto failed: %v", err)
+	}
+	if got != "mailto:user@example.com?subject=Hello%20World" {
+		t.Fatalf("NormalizeExternalURL = %q", got)
 	}
 }
 
@@ -564,6 +595,282 @@ func TestServiceOpenMostRecentMarkdown(t *testing.T) {
 	svc3 := newSvc()
 	if view3, ok := svc3.OpenMostRecentMarkdown(); ok || view3.Document != nil {
 		t.Fatalf("expected (zero, false) when all recent markdown docs are missing, got (%+v, %v)", view3, ok)
+	}
+}
+
+func TestUpdateDocumentConcurrentUpdatesKeepCachedBlocksConsistent(t *testing.T) {
+	svc, _ := newIsolatedService(t)
+	view, err := svc.OpenStdin("concurrent.md", "# Initial\n\nBody.\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	docID := view.Document.ID
+
+	const workers = 24
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			content := fmt.Sprintf("# Doc %d\n\n%s\n\nTail %d.\n",
+				i, strings.Repeat(fmt.Sprintf("Paragraph %d line.\n\n", i), 20+i%7), i)
+			upd, err := svc.UpdateDocument(docID, content)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			if upd.Document == nil || upd.Document.Content != content {
+				errCh <- fmt.Errorf("worker %d result content mismatch: %+v", i, upd.Document)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent UpdateDocument failed: %v", err)
+	}
+
+	final, ok := svc.GetDocument(docID)
+	if !ok || final == nil {
+		t.Fatal("final document missing")
+	}
+	check, err := svc.UpdateDocument(docID, final.Content)
+	if err != nil {
+		t.Fatalf("consistency UpdateDocument failed: %v", err)
+	}
+	if len(check.Patches) != 0 || check.LineDelta != 0 {
+		t.Fatalf("cached blocks drifted from final document content: patches=%d lineDelta=%d", len(check.Patches), check.LineDelta)
+	}
+}
+
+func TestUpdateConfigConcurrentDiskAndMemoryMatch(t *testing.T) {
+	svc, root := newIsolatedService(t)
+	cfgPath := filepath.Join(root, "config.toml")
+	themes := []string{"alabaster", "charcoal", "sepia", "high-contrast"}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, err := svc.UpdateConfigFunc(func(c *config.Config) error {
+				c.Theme = themes[i%len(themes)]
+				c.ViewerMaxWidth = config.MinViewerMaxWidth + (i*17)%(config.MaxViewerMaxWidth-config.MinViewerMaxWidth+1)
+				return nil
+			})
+			if err != nil {
+				t.Errorf("UpdateConfigFunc failed: %v", err)
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	active := svc.GetConfig()
+	disk, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("load persisted config: %v", err)
+	}
+	if active != disk {
+		t.Fatalf("active config diverged from persisted config:\nactive=%+v\ndisk=%+v", active, disk)
+	}
+}
+
+func TestUpdateConfigFuncFailurePreservesActiveConfig(t *testing.T) {
+	svc, _ := newIsolatedService(t)
+	before := svc.GetConfig()
+	_, err := svc.UpdateConfigFunc(func(c *config.Config) error {
+		c.Theme = "charcoal"
+		return errors.New("reject update")
+	})
+	if err == nil {
+		t.Fatal("expected mutator error")
+	}
+	if got := svc.GetConfig(); got != before {
+		t.Fatalf("failed UpdateConfigFunc changed active config: %+v", got)
+	}
+}
+
+func TestOpenFileNoRecentDoesNotRecordHistory(t *testing.T) {
+	svc, root := newIsolatedService(t)
+	mdPath := filepath.Join(root, "headless.md")
+	if err := os.WriteFile(mdPath, []byte("# Headless\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	view, err := svc.OpenFileNoRecent(mdPath)
+	if err != nil {
+		t.Fatalf("OpenFileNoRecent failed: %v", err)
+	}
+	if !strings.Contains(view.Render.HTML, "Headless") {
+		t.Fatalf("unexpected render result: %s", view.Render.HTML)
+	}
+	if recent := svc.RecentFiles(); len(recent) != 0 {
+		t.Fatalf("OpenFileNoRecent recorded recent files: %+v", recent)
+	}
+	recentPath := filepath.Join(root, "recent.json")
+	if _, err := os.Stat(recentPath); !os.IsNotExist(err) {
+		t.Fatalf("expected no recent.json written, stat err=%v", err)
+	}
+}
+
+func TestExportHTMLWithConfigDoesNotPersistConfig(t *testing.T) {
+	svc, _ := newIsolatedService(t)
+	view, err := svc.OpenStdin("doc.md", "# Doc\n\nBody.\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	override := svc.GetConfig()
+	override.Theme = "charcoal"
+	out, err := svc.ExportHTMLWithConfig(view.Document.ID, override)
+	if err != nil {
+		t.Fatalf("ExportHTMLWithConfig failed: %v", err)
+	}
+	if !strings.Contains(out, "#18181B") {
+		t.Fatalf("expected charcoal tokens in override export")
+	}
+	if got := svc.GetConfig().Theme; got != "alabaster" {
+		t.Fatalf("ExportHTMLWithConfig persisted theme %q, want alabaster", got)
+	}
+}
+
+func TestWriteAtomicFilePreservesModeAndReplacesContent(t *testing.T) {
+	svc, root := newIsolatedService(t)
+	dest := filepath.Join(root, "export.html")
+	if err := os.WriteFile(dest, []byte("old"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dest, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.WriteAtomicFile(dest, []byte("new content")); err != nil {
+		t.Fatalf("WriteAtomicFile failed: %v", err)
+	}
+	info, err := os.Stat(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o640 {
+		t.Fatalf("mode = %o, want 640", got)
+	}
+	data, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "new content" {
+		t.Fatalf("content = %q, want new content", data)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ent := range entries {
+		if strings.HasPrefix(ent.Name(), ".downright-export-") {
+			t.Fatalf("leftover temp file %q", ent.Name())
+		}
+	}
+}
+
+func TestNewServiceSurfacesCorruptRecentWithoutOverwriting(t *testing.T) {
+	root := t.TempDir()
+	recentPath := filepath.Join(root, "recent.json")
+	corrupt := "{not valid json\n"
+	if err := os.WriteFile(recentPath, []byte(corrupt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(ServiceOptions{
+		ConfigPath:  filepath.Join(root, "config.toml"),
+		RecentPath:  recentPath,
+		ThemesDir:   filepath.Join(root, "themes"),
+		RecoveryDir: filepath.Join(root, "recovery"),
+		SkipRestart: true,
+	})
+	if err != nil {
+		t.Fatalf("expected NewService to degrade gracefully on corrupt recent files, got %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+	boot := svc.Bootstrap()
+	if len(boot.RecoveryWarnings) == 0 || !strings.Contains(boot.RecoveryWarnings[0], "load recent files") {
+		t.Fatalf("expected recent-files warning in Bootstrap().RecoveryWarnings, got %+v", boot.RecoveryWarnings)
+	}
+	data, readErr := os.ReadFile(recentPath)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(data) != corrupt {
+		t.Fatalf("corrupt recent file was overwritten: %q", string(data))
+	}
+}
+
+func TestNewServiceSurfacesThemeWatcherError(t *testing.T) {
+	root := t.TempDir()
+	themesFile := filepath.Join(root, "themes-not-a-dir")
+	if err := os.WriteFile(themesFile, []byte("not a directory"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(ServiceOptions{
+		ConfigPath:  filepath.Join(root, "config.toml"),
+		ThemesDir:   themesFile,
+		RecoveryDir: filepath.Join(root, "recovery"),
+		SkipRestart: true,
+	})
+	if err != nil {
+		t.Fatalf("expected NewService to degrade gracefully on theme watcher failure, got %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+	boot := svc.Bootstrap()
+	found := false
+	for _, w := range boot.RecoveryWarnings {
+		if strings.Contains(w, "watch themes") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected theme watcher warning in Bootstrap().RecoveryWarnings, got %+v", boot.RecoveryWarnings)
+	}
+}
+
+func TestOpenStdinEnforcesMaxDocumentBytesAndDisableRecovery(t *testing.T) {
+	root := t.TempDir()
+	recDir := filepath.Join(root, "recovery")
+	if err := os.MkdirAll(recDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	swapFile := filepath.Join(recDir, "doc-1.swap.json")
+	if err := os.WriteFile(swapFile, []byte(`{"id":"doc-1","title":"Untitled-1.md","content":"recovered","lineEnding":"LF"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	svc, err := NewService(ServiceOptions{
+		ConfigPath:        filepath.Join(root, "config.toml"),
+		ThemesDir:         filepath.Join(root, "themes"),
+		RecoveryDir:       recDir,
+		DisableRecovery:   true,
+		DisableThemeWatch: true,
+		SkipRestart:       true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	if boot := svc.Bootstrap(); len(boot.Documents) != 0 || boot.RecoveredCount != 0 {
+		t.Fatalf("DisableRecovery should not restore swap documents: %+v", boot)
+	}
+
+	oversized := strings.Repeat("a", doc.MaxDocumentBytes+1)
+	if _, err := svc.OpenStdin("big.md", oversized); !errors.Is(err, doc.ErrDocumentTooLarge) {
+		t.Fatalf("OpenStdin oversized err = %v, want ErrDocumentTooLarge", err)
+	}
+}
+
+func TestListAvailableThemesLightweight(t *testing.T) {
+	list, err := ListAvailableThemes(filepath.Join(t.TempDir(), "themes"))
+	if err != nil {
+		t.Fatalf("ListAvailableThemes failed: %v", err)
+	}
+	if len(list) < 4 {
+		t.Fatalf("expected at least 4 builtin themes, got %d", len(list))
 	}
 }
 

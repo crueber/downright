@@ -20,7 +20,7 @@ cd frontend && npm ci && cd ..
 make check
 ```
 
-Run the desktop dev loop with hot reload:
+Run Downright locally (builds the frontend bundle, then launches the desktop binary):
 
 ```bash
 make dev
@@ -34,7 +34,7 @@ Every change must pass the same gate locally that runs in CI:
 make check
 ```
 
-`make check` runs `fmt-check`, `lint`, `test`, `build`, and `repo-check` in order. Do not disable or weaken checks to make a branch pass.
+`make check` runs `fmt-check`, `lint`, `test`, `perf-check`, `build`, `repo-check`, and `product-check` in order. Do not disable or weaken checks to make a branch pass. `repo-check` also runs `scripts/check-licenses.sh`, which verifies that direct Go and frontend dependencies are listed in `NOTICE` and that every `frontend/package-lock.json` license is on the documented allowlist.
 
 ## Commit & Merge Rules
 

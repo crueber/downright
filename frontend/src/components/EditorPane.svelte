@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { Compartment, EditorState, type Extension } from '@codemirror/state';
+  import { Annotation, Compartment, EditorState, type Extension } from '@codemirror/state';
   import {
     EditorView,
     drawSelection,
@@ -13,6 +13,7 @@
   import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
   import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
   import { tags } from '@lezer/highlight';
+  import { decideEditorFlush } from '../lib/editorScheduling';
   import type { DocumentKind } from '../lib/types';
 
   interface Props {
@@ -46,6 +47,7 @@
   let hostEl: HTMLDivElement | undefined = $state();
   let view: EditorView | undefined;
 
+  const programmaticSync = Annotation.define<boolean>();
   const lineNumbersComp = new Compartment();
   const lineWrapComp = new Compartment();
   const languageComp = new Compartment();
@@ -116,6 +118,10 @@
       keymap.of([indentWithTab, ...editorDefaultKeymap, ...historyKeymap]),
       EditorView.updateListener.of((update) => {
         if (!update.docChanged) return;
+        const hasUserEdit = update.transactions.some(
+          (tr) => tr.docChanged && tr.annotation(programmaticSync) !== true
+        );
+        if (!hasUserEdit) return;
         const nextText = update.state.doc.toString();
         const cursorLine = update.state.doc.lineAt(update.state.selection.main.head).number;
         lastDispatchedContent = nextText;
@@ -126,15 +132,13 @@
         if (!firstPendingAt) {
           firstPendingAt = now;
         }
-        const debounceMs = nextText.length > 100_000 ? 45 : 16;
-        const maxWaitMs = nextText.length > 100_000 ? 110 : 48;
-        if (now - firstPendingAt >= maxWaitMs) {
+        const decision = decideEditorFlush(now, firstPendingAt, nextText.length);
+        if (decision.flushImmediately) {
           flushPendingChange();
           return;
         }
         if (changeTimer) clearTimeout(changeTimer);
-        const remaining = Math.min(debounceMs, Math.max(0, maxWaitMs - (now - firstPendingAt)));
-        changeTimer = setTimeout(flushPendingChange, remaining);
+        changeTimer = setTimeout(flushPendingChange, decision.delayMs);
       })
     ];
   }
@@ -289,7 +293,8 @@
     if (nextContent !== lastDispatchedContent && nextContent !== view.state.doc.toString()) {
       lastDispatchedContent = nextContent;
       view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: nextContent }
+        changes: { from: 0, to: view.state.doc.length, insert: nextContent },
+        annotations: programmaticSync.of(true)
       });
     }
   });

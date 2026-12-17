@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { focusTrap } from '../lib/focusTrap';
   import type { CloseConfirmScope, DirtyDocSummary } from '../lib/types';
 
   interface Props {
@@ -15,7 +15,6 @@
 
   let { open, scope, docs, saving, errorMessage, onSave, onDiscard, onCancel }: Props = $props();
 
-  let dialogEl: HTMLDivElement | undefined = $state();
   let saveBtnEl: HTMLButtonElement | undefined = $state();
 
   const isMulti = $derived(docs.length > 1);
@@ -66,42 +65,14 @@
     return 'Save';
   });
 
-  $effect(() => {
-    if (open) {
-      tick().then(() => saveBtnEl?.focus());
-    }
-  });
-
   function handleBackdropClick(ev: MouseEvent) {
     if (!saving && ev.target === ev.currentTarget) {
       onCancel();
     }
   }
-
-  function handleKeydown(ev: KeyboardEvent) {
-    if (ev.key === 'Escape') {
-      ev.stopPropagation();
-      if (!saving) onCancel();
-      return;
-    }
-    if (ev.key === 'Tab' && dialogEl) {
-      const focusable = Array.from(
-        dialogEl.querySelectorAll<HTMLButtonElement>('button:not([disabled])')
-      );
-      if (focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (ev.shiftKey && document.activeElement === first) {
-        ev.preventDefault();
-        last.focus();
-      } else if (!ev.shiftKey && document.activeElement === last) {
-        ev.preventDefault();
-        first.focus();
-      }
-    }
-  }
 </script>
 
+<!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
   class="modal-backdrop is-top"
   class:is-open={open}
@@ -111,10 +82,16 @@
   aria-labelledby="unsaved-title"
   aria-describedby="unsaved-desc"
   tabindex="-1"
+  use:focusTrap={{
+    active: open,
+    onEscape: () => {
+      if (!saving) onCancel();
+    },
+    initialFocus: () => saveBtnEl
+  }}
   onclick={handleBackdropClick}
-  onkeydown={handleKeydown}
 >
-  <div bind:this={dialogEl} class="unsaved-modal">
+  <div class="unsaved-modal">
     <div class="unsaved-header">
       <div class="unsaved-kicker">Unsaved Changes</div>
       <h2 class="unsaved-title" id="unsaved-title">{headingText}</h2>

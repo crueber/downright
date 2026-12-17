@@ -25,32 +25,35 @@ import (
 // ServiceOptions configures a Service instance. Empty paths fall back to
 // OS-standard user directories under os.UserConfigDir()/downright.
 type ServiceOptions struct {
-	ConfigPath       string
-	RecentPath       string
-	ThemesDir        string
-	RecoveryDir      string
-	UpdateRepo       string
-	UpdateBaseURL    string
-	UpdatePubKeyHex  string
-	ExtraAllowedHost string
-	HTTPTransport    http.RoundTripper
-	ExecutablePath   string
-	SkipRestart      bool
-	OnExternalChange func(docID string)
-	OnThemesChanged  func()
-	OnRecentChanged  func(files []config.RecentFile)
-	OnQuit           func()
+	ConfigPath        string
+	RecentPath        string
+	ThemesDir         string
+	RecoveryDir       string
+	DisableRecovery   bool
+	DisableThemeWatch bool
+	UpdateRepo        string
+	UpdateBaseURL     string
+	UpdatePubKeyHex   string
+	HTTPTransport     http.RoundTripper
+	ExecutablePath    string
+	SkipRestart       bool
+	OnExternalChange  func(docID string)
+	OnThemesChanged   func()
+	OnRecentChanged   func(files []config.RecentFile)
+	OnQuit            func()
 }
 
 // BootstrapState captures the initial application state returned by Bootstrap.
 type BootstrapState struct {
-	Config      config.Config       `json:"config"`
-	RecentFiles []config.RecentFile `json:"recentFiles"`
-	Themes      []theme.Theme       `json:"themes"`
-	ActiveTheme theme.Theme         `json:"activeTheme"`
-	Documents   []*doc.Document     `json:"documents"`
-	Assoc       assoc.Status        `json:"assoc"`
-	Version     string              `json:"version"`
+	Config           config.Config       `json:"config"`
+	RecentFiles      []config.RecentFile `json:"recentFiles"`
+	Themes           []theme.Theme       `json:"themes"`
+	ActiveTheme      theme.Theme         `json:"activeTheme"`
+	Documents        []*doc.Document     `json:"documents"`
+	Assoc            assoc.Status        `json:"assoc"`
+	Version          string              `json:"version"`
+	RecoveredCount   int                 `json:"recoveredCount,omitempty"`
+	RecoveryWarnings []string            `json:"recoveryWarnings,omitempty"`
 }
 
 // DocumentView pairs a Document snapshot with its rendered Markdown output.
@@ -75,6 +78,8 @@ type UpdateResult struct {
 type Service struct {
 	mu              sync.RWMutex
 	recentSaveMu    sync.Mutex
+	docLockMu       sync.Mutex
+	docLocks        map[string]*sync.Mutex
 	cfgPath         string
 	recentPath      string
 	cfg             config.Config
@@ -85,6 +90,7 @@ type Service struct {
 	updater         *updater.Client
 	blocks          map[string][]markdown.Block
 	folderRoot      string
+	startupWarnings []string
 	watchCancel     context.CancelFunc
 }
 
@@ -114,30 +120,37 @@ func NewService(opts ServiceOptions) (*Service, error) {
 	}
 	themeMgr := theme.NewManager(themesDir)
 
-	recoveryDir := strings.TrimSpace(opts.RecoveryDir)
-	if recoveryDir == "" {
-		recoveryDir = filepath.Join(filepath.Dir(cfgPath), "recovery")
+	recoveryDir := ""
+	if !opts.DisableRecovery {
+		recoveryDir = strings.TrimSpace(opts.RecoveryDir)
+		if recoveryDir == "" {
+			recoveryDir = filepath.Join(filepath.Dir(cfgPath), "recovery")
+		}
 	}
 	recentPath := strings.TrimSpace(opts.RecentPath)
 	if recentPath == "" {
 		recentPath = filepath.Join(filepath.Dir(cfgPath), "recent.json")
 	}
-	recent, _ := config.LoadRecent(recentPath)
+	var startupWarnings []string
+	recent, err := config.LoadRecent(recentPath)
+	if err != nil {
+		startupWarnings = append(startupWarnings, fmt.Sprintf("load recent files: %v", err))
+		recent = []config.RecentFile{}
+	}
 	if recent == nil {
 		recent = []config.RecentFile{}
 	}
 	docMgr := doc.NewManager(recoveryDir, opts.OnExternalChange)
 
 	updClient, err := updater.NewClient(updater.Options{
-		Repo:             opts.UpdateRepo,
-		CurrentVersion:   updater.Version,
-		PublicKeyHex:     opts.UpdatePubKeyHex,
-		BaseURL:          opts.UpdateBaseURL,
-		ExtraAllowedHost: opts.ExtraAllowedHost,
-		HTTPTransport:    opts.HTTPTransport,
-		ExecutablePath:   opts.ExecutablePath,
-		SkipRestart:      opts.SkipRestart,
-		OnQuit:           opts.OnQuit,
+		Repo:           opts.UpdateRepo,
+		CurrentVersion: updater.Version,
+		PublicKeyHex:   opts.UpdatePubKeyHex,
+		BaseURL:        opts.UpdateBaseURL,
+		HTTPTransport:  opts.HTTPTransport,
+		ExecutablePath: opts.ExecutablePath,
+		SkipRestart:    opts.SkipRestart,
+		OnQuit:         opts.OnQuit,
 	})
 	if err != nil {
 		docMgr.CloseAll()
@@ -145,8 +158,12 @@ func NewService(opts ServiceOptions) (*Service, error) {
 	}
 
 	watchCtx, watchCancel := context.WithCancel(context.Background())
-	if themesDir != "" {
-		_ = themeMgr.Watch(watchCtx, opts.OnThemesChanged)
+	if themesDir != "" && !opts.DisableThemeWatch {
+		if err := themeMgr.Watch(watchCtx, opts.OnThemesChanged); err != nil {
+			watchCancel()
+			watchCtx, watchCancel = context.WithCancel(context.Background())
+			startupWarnings = append(startupWarnings, fmt.Sprintf("watch themes: %v", err))
+		}
 	}
 
 	return &Service{
@@ -158,7 +175,9 @@ func NewService(opts ServiceOptions) (*Service, error) {
 		themes:          themeMgr,
 		docs:            docMgr,
 		updater:         updClient,
+		docLocks:        make(map[string]*sync.Mutex),
 		blocks:          make(map[string][]markdown.Block),
+		startupWarnings: startupWarnings,
 		watchCancel:     watchCancel,
 	}, nil
 }
@@ -171,14 +190,23 @@ func (s *Service) Bootstrap() BootstrapState {
 	s.mu.RUnlock()
 
 	active := s.resolveTheme(cfg.Theme)
+	docWarnings := s.docs.RecoveryWarnings()
+	var warnings []string
+	if len(s.startupWarnings) > 0 || len(docWarnings) > 0 {
+		warnings = make([]string, 0, len(s.startupWarnings)+len(docWarnings))
+		warnings = append(warnings, s.startupWarnings...)
+		warnings = append(warnings, docWarnings...)
+	}
 	return BootstrapState{
-		Config:      cfg,
-		RecentFiles: recent,
-		Themes:      s.themes.List(),
-		ActiveTheme: active,
-		Documents:   s.docs.List(),
-		Assoc:       assoc.GetStatus(),
-		Version:     updater.Version,
+		Config:           cfg,
+		RecentFiles:      recent,
+		Themes:           s.themes.List(),
+		ActiveTheme:      active,
+		Documents:        s.docs.List(),
+		Assoc:            assoc.GetStatus(),
+		Version:          updater.Version,
+		RecoveredCount:   s.docs.RecoveredCount(),
+		RecoveryWarnings: warnings,
 	}
 }
 
@@ -217,6 +245,9 @@ func (s *Service) OpenMostRecentMarkdown() (DocumentView, bool) {
 
 // OpenStdin opens an in-memory document (e.g., piped from stdin).
 func (s *Service) OpenStdin(title, content string) (DocumentView, error) {
+	if int64(len(content)) > doc.MaxDocumentBytes {
+		return DocumentView{}, doc.ErrDocumentTooLarge
+	}
 	d := s.docs.OpenMemory(title, content)
 	return s.renderAndCacheDoc(d), nil
 }
@@ -238,9 +269,15 @@ func (s *Service) GetDocument(docID string) (*doc.Document, bool) {
 	return s.docs.Get(docID)
 }
 
-// UpdateDocument updates a document's content, re-renders Markdown (or updates stats for plain text),
-// and computes minimal block patches against the previously cached render.
+// UpdateDocument updates a document's content, re-renders Markdown once using
+// the validated server-owned configuration, updates cached blocks from that
+// exact render, and computes minimal block patches against the previous render.
+// Operations for the same document are serialized so cached blocks always match
+// the most recently applied content.
 func (s *Service) UpdateDocument(docID, content string) (UpdateResult, error) {
+	unlock := s.lockDocument(docID)
+	defer unlock()
+
 	d, err := s.docs.UpdateContent(docID, content)
 	if err != nil {
 		return UpdateResult{}, err
@@ -279,6 +316,18 @@ func (s *Service) UpdateDocument(docID, content string) (UpdateResult, error) {
 	}, nil
 }
 
+func (s *Service) lockDocument(docID string) func() {
+	s.docLockMu.Lock()
+	mu, ok := s.docLocks[docID]
+	if !ok {
+		mu = &sync.Mutex{}
+		s.docLocks[docID] = mu
+	}
+	s.docLockMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
+
 // SaveDocument atomically saves the document back to its on-disk path.
 func (s *Service) SaveDocument(docID string) (*doc.Document, error) {
 	return s.docs.Save(docID)
@@ -296,15 +345,21 @@ func (s *Service) SaveDocumentAs(docID, newPath string) (*doc.Document, error) {
 
 // ReloadDocument reloads a document from disk and refreshes its cached render.
 func (s *Service) ReloadDocument(docID string) (DocumentView, error) {
+	unlock := s.lockDocument(docID)
+	defer unlock()
+
 	d, err := s.docs.Reload(docID)
 	if err != nil {
 		return DocumentView{}, err
 	}
-	return s.renderAndCacheDoc(d), nil
+	return s.renderAndCacheDocLocked(d), nil
 }
 
 // CloseDocument closes an open document and releases its cached render state.
 func (s *Service) CloseDocument(docID string) error {
+	unlock := s.lockDocument(docID)
+	defer unlock()
+
 	if err := s.docs.Close(docID); err != nil {
 		return err
 	}
@@ -327,6 +382,16 @@ func (s *Service) HasDirtyDocuments() bool {
 // FlushAllSwaps immediately persists pending crash-recovery swap files for dirty documents.
 func (s *Service) FlushAllSwaps() error {
 	return s.docs.FlushAllSwaps()
+}
+
+// RecoveryWarnings returns non-fatal warnings from the startup crash-recovery scan.
+func (s *Service) RecoveryWarnings() []string {
+	return s.docs.RecoveryWarnings()
+}
+
+// RecoveredCount reports how many dirty documents were restored on startup.
+func (s *Service) RecoveredCount() int {
+	return s.docs.RecoveredCount()
 }
 
 // DiscardDirtyDocuments closes all currently dirty open documents and removes their swap files.
@@ -355,23 +420,6 @@ func (s *Service) Search(docID, query string) ([]markdown.SearchMatch, error) {
 	return markdown.Search(d.Content, query), nil
 }
 
-// ExportHTML renders an open document into a self-contained offline HTML document
-// styled with the currently active theme.
-func (s *Service) ExportHTML(docID string) (string, error) {
-	d, ok := s.docs.Get(docID)
-	if !ok {
-		return "", fmt.Errorf("ops: document %q not found", docID)
-	}
-
-	s.mu.RLock()
-	cfg := s.cfg
-	s.mu.RUnlock()
-
-	res := markdown.Render(d.Content, s.markdownOptionsFromConfig(docID, cfg))
-	active := s.resolveTheme(cfg.Theme)
-	return markdown.ExportHTML(d.Title, res, active.Tokens, cfg.ProseFont, cfg.ViewerWidth, cfg.ViewerMaxWidth), nil
-}
-
 // GetConfig returns a copy of the active configuration.
 func (s *Service) GetConfig() config.Config {
 	s.mu.RLock()
@@ -379,15 +427,33 @@ func (s *Service) GetConfig() config.Config {
 	return s.cfg
 }
 
-// UpdateConfig clamps, persists atomically, and activates cfg.
+// UpdateConfig clamps, persists atomically, and activates cfg. Disk persistence
+// and in-memory activation happen inside the same critical section so concurrent
+// updates cannot write and activate in different orders.
 func (s *Service) UpdateConfig(cfg config.Config) (config.Config, error) {
-	clamped := config.Clamp(cfg)
+	return s.UpdateConfigFunc(func(next *config.Config) error {
+		*next = cfg
+		return nil
+	})
+}
+
+// UpdateConfigFunc applies fn to a copy of the active configuration, clamps it,
+// persists it atomically, and activates it only if persistence succeeds.
+func (s *Service) UpdateConfigFunc(fn func(*config.Config) error) (config.Config, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	next := s.cfg
+	if fn != nil {
+		if err := fn(&next); err != nil {
+			return config.Config{}, err
+		}
+	}
+	clamped := config.Clamp(next)
 	if err := config.Save(s.cfgPath, clamped); err != nil {
 		return config.Config{}, err
 	}
-	s.mu.Lock()
 	s.cfg = clamped
-	s.mu.Unlock()
 	return clamped, nil
 }
 
@@ -480,6 +546,24 @@ func (s *Service) ListThemes() []theme.Theme {
 	return s.themes.List()
 }
 
+// ListAvailableThemes loads built-in and user themes without constructing a
+// full Service (no config load, document watchers, or updater initialization).
+func ListAvailableThemes(themesDir string) ([]theme.Theme, error) {
+	dir := strings.TrimSpace(themesDir)
+	if dir == "" {
+		d, err := theme.ThemesDir()
+		if err != nil {
+			return nil, fmt.Errorf("ops: resolve themes dir: %w", err)
+		}
+		dir = d
+	}
+	mgr := theme.NewManager(dir)
+	if err := mgr.Reload(); err != nil {
+		return nil, fmt.Errorf("ops: load themes: %w", err)
+	}
+	return mgr.List(), nil
+}
+
 // GetTheme returns a theme by ID.
 func (s *Service) GetTheme(id string) (theme.Theme, bool) {
 	return s.themes.Get(id)
@@ -515,25 +599,44 @@ func (s *Service) SetOnQuit(fn func()) {
 	s.updater.SetOnQuit(fn)
 }
 
-// ValidateExternalURL allows only explicit http/https URLs with a non-empty host
-// before opening in the OS browser, blocking javascript:, data:, file:, etc.
+// ValidateExternalURL allows only explicit http/https URLs with a non-empty
+// host or safe mailto: URLs before opening in the OS browser, blocking
+// javascript:, data:, file:, control characters, and malformed mailto forms.
 func (s *Service) ValidateExternalURL(rawURL string) error {
+	_, err := s.NormalizeExternalURL(rawURL)
+	return err
+}
+
+// NormalizeExternalURL trims and validates an external URL for opening in the
+// OS browser, returning the trimmed URL string on success.
+func (s *Service) NormalizeExternalURL(rawURL string) (string, error) {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
-		return errors.New("ops: empty external URL")
+		return "", errors.New("ops: empty external URL")
+	}
+	for _, r := range trimmed {
+		if r <= 0x20 || r == 0x7f {
+			return "", errors.New("ops: external URL contains control characters or whitespace")
+		}
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil {
-		return fmt.Errorf("ops: invalid external URL: %w", err)
+		return "", fmt.Errorf("ops: invalid external URL: %w", err)
 	}
 	scheme := strings.ToLower(u.Scheme)
-	if scheme != "http" && scheme != "https" {
-		return fmt.Errorf("ops: disallowed URL scheme %q", u.Scheme)
+	switch scheme {
+	case "http", "https":
+		if strings.TrimSpace(u.Host) == "" || strings.TrimSpace(u.Hostname()) == "" {
+			return "", errors.New("ops: external URL missing host")
+		}
+	case "mailto":
+		if err := markdown.ValidateMailtoURL(u); err != nil {
+			return "", fmt.Errorf("ops: %w", err)
+		}
+	default:
+		return "", fmt.Errorf("ops: disallowed URL scheme %q", u.Scheme)
 	}
-	if strings.TrimSpace(u.Host) == "" || strings.TrimSpace(u.Hostname()) == "" {
-		return errors.New("ops: external URL missing host")
-	}
-	return nil
+	return trimmed, nil
 }
 
 // ResolveLocalAsset resolves a document-relative local image/asset path safely.
@@ -541,15 +644,23 @@ func (s *Service) ResolveLocalAsset(docID, relPath string) (string, error) {
 	return s.docs.ResolveLocalAsset(docID, relPath)
 }
 
+// VersionString returns the compiled Downright version without constructing a Service.
+func VersionString() string {
+	return updater.Version
+}
+
 // Version returns the compiled Downright version string.
 func (s *Service) Version() string {
-	return updater.Version
+	return VersionString()
 }
 
 // Close releases background file watchers and document managers.
 func (s *Service) Close() error {
 	if s.watchCancel != nil {
 		s.watchCancel()
+	}
+	if s.themes != nil {
+		s.themes.Wait()
 	}
 	s.docs.CloseAll()
 	return nil
@@ -585,6 +696,12 @@ func PlainTextRenderResult(content string) markdown.RenderResult {
 }
 
 func (s *Service) renderAndCacheDoc(d *doc.Document) DocumentView {
+	unlock := s.lockDocument(d.ID)
+	defer unlock()
+	return s.renderAndCacheDocLocked(d)
+}
+
+func (s *Service) renderAndCacheDocLocked(d *doc.Document) DocumentView {
 	if d.Kind == doc.KindPlainText {
 		s.mu.Lock()
 		delete(s.blocks, d.ID)

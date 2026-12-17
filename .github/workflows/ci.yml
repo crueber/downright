@@ -40,7 +40,13 @@ jobs:
         run: npm ci --prefix frontend
       - run: make fmt-check
       - run: make lint
+      - run: make frontend-test
       - run: make test
+      - name: Check 500 KB render performance budget
+        env:
+          # Calibrated for shared 4-vCPU ubuntu-latest runners (measured 164.15 ms/op; local M4 Max gate stays <50 ms).
+          DOWNRIGHT_PERF_BUDGET_MS: "250"
+        run: make perf-check
       - run: make build
       - run: make repo-check
       - run: make product-check

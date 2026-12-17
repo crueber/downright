@@ -103,8 +103,17 @@ func TestMacOSIconICNSAndBundleWiring(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read build-dmg.sh: %v", err)
 	}
-	if !strings.Contains(string(dmgScript), "AppIcon.icns") {
+	dmgStr := string(dmgScript)
+	if !strings.Contains(dmgStr, "AppIcon.icns") {
 		t.Fatalf("build-dmg.sh must install AppIcon.icns into Contents/Resources")
+	}
+	if strings.Contains(dmgStr, `mv "$RAW_ISO" "$OUT_DMG"`) {
+		t.Fatalf("build-dmg.sh must not silently rename a raw ISO as .dmg")
+	}
+	for _, token := range []string{"dmg dmg", "koly", "tail -c 512", "head -c 4"} {
+		if !strings.Contains(dmgStr, token) {
+			t.Fatalf("build-dmg.sh missing real DMG production/validation token %q", token)
+		}
 	}
 }
 
@@ -174,6 +183,29 @@ func TestWindowsIconICOAndSYSOAndNSISWiring(t *testing.T) {
 			t.Fatalf("installer.nsi missing %s", token)
 		}
 	}
+
+	uninstallIdx := strings.Index(nsiStr, `Section "Uninstall"`)
+	if uninstallIdx < 0 {
+		t.Fatal("installer.nsi missing Uninstall section")
+	}
+	uninstall := nsiStr[uninstallIdx:]
+	for _, ext := range []string{".md", ".markdown", ".mdown", ".mkd"} {
+		if !strings.Contains(uninstall, `!insertmacro RemoveDownrightAssoc "`+ext+`"`) {
+			t.Fatalf("installer.nsi Uninstall section does not clean up %s association", ext)
+		}
+	}
+	for _, token := range []string{
+		`DeleteRegKey HKCU "Software\Classes\Downright.Markdown"`,
+		`DeleteRegValue HKCU "Software\RegisteredApplications" "Downright"`,
+		`DeleteRegValue HKCU "Software\Classes\${EXT}\OpenWithProgids" "Downright.Markdown"`,
+		`DeleteRegKey /ifempty HKCU "Software\Classes\${EXT}\OpenWithProgids"`,
+		`DeleteRegKey /ifempty HKCU "Software\Classes\${EXT}"`,
+		`!include "LogicLib.nsh"`,
+	} {
+		if !strings.Contains(nsiStr, token) {
+			t.Fatalf("installer.nsi missing uninstall cleanup token %s", token)
+		}
+	}
 }
 
 func TestLinuxIconPackagingWiring(t *testing.T) {
@@ -186,9 +218,14 @@ func TestLinuxIconPackagingWiring(t *testing.T) {
 		"/usr/share/icons/hicolor/scalable/apps/downright.svg",
 		"/usr/share/icons/hicolor/256x256/apps/downright.png",
 		"/usr/share/icons/hicolor/512x512/apps/downright.png",
+		"libgtk-3-0",
+		"libwebkit2gtk-4.1-0",
+		"gtk3",
+		"webkit2gtk4.1",
+		"overrides:",
 	} {
 		if !strings.Contains(nfpm, want) {
-			t.Fatalf("nfpm.yaml missing icon path %s", want)
+			t.Fatalf("nfpm.yaml missing packaging metadata %s", want)
 		}
 	}
 
@@ -204,9 +241,13 @@ func TestLinuxIconPackagingWiring(t *testing.T) {
 		"hicolor/256x256/apps/downright.png",
 		"hicolor/512x512/apps/downright.png",
 		"hicolor/scalable/apps/downright.svg",
+		"command -v appimagetool",
 	} {
 		if !strings.Contains(appimage, want) {
 			t.Fatalf("build-appimage.sh missing %s", want)
 		}
+	}
+	if strings.Contains(appimage, "appdir.tar.gz") {
+		t.Fatalf("build-appimage.sh must not fall back to an AppDir tarball")
 	}
 }

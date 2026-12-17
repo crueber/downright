@@ -15,7 +15,7 @@ The repository baseline expects projects with remote users, multi-tenant data, o
    - Supports `--json` structured output, `stderr` diagnostics, and standard exit codes (`0` success, `1` failure, `2` usage).
    - `make cli` builds and verifies the CLI surface.
 2. **OIDC & Accounts — Intentionally N/A:**
-   - Downright has no user accounts, login flow, remote sync, or credential storage. Adding OIDC or local accounts would contradict the strictly offline, zero-network product boundary.
+   - Downright has no user accounts, login flow, remote sync, or credential storage. Adding OIDC or local accounts would contradict the offline, single-user product boundary (outbound egress is limited to the default-on, user-disableable signed GitHub update check and opt-in remote images, with no inbound network surface).
 3. **HTTP API & MCP Server — Intentionally N/A:**
    - Downright operates directly on plain `.md` files on the user's local filesystem (`os.Open` / atomic save) rather than a proprietary database or hosted service. Local AI agents already read and edit `.md` files directly via standard filesystem tools and can invoke `downright check` / `downright render --json` via the CLI without running a resident daemon or MCP server.
    - Consequently, `make api` and `make mcp` are omitted and recorded here per baseline §6 and §15.

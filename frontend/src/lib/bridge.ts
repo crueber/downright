@@ -439,6 +439,11 @@ async function callGo<T>(method: string, ...args: unknown[]): Promise<T> {
   return (await Call.ByName(`${SERVICE}.${method}`, ...args)) as T;
 }
 
+function backendError(action: string, err: unknown): Error {
+  const detail = err instanceof Error ? err.message : String(err ?? 'Unknown backend error');
+  return new Error(`${action}: ${detail}`);
+}
+
 export interface EventHandlers {
   onOpenFile?: (doc: TabDocument) => void;
   onOpenFolder?: (tree: FolderTree) => void;
@@ -448,6 +453,82 @@ export interface EventHandlers {
   onConfirmClose?: (req: CloseConfirmRequest) => void;
   onRecentFiles?: (files: RecentFile[]) => void;
   onDropNotice?: (notice: DropNotice) => void;
+}
+
+function hasDisallowedControlChars(s: string, allowBodyWhitespace: boolean): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (allowBodyWhitespace && (code === 0x0a || code === 0x0d || code === 0x09)) {
+      continue;
+    }
+    if (code < 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isSafeBrowserExternalUrl(trimmed: string): boolean {
+  if (!trimmed) return false;
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const scheme = parsed.protocol.toLowerCase();
+    if (scheme === 'http:' || scheme === 'https:') {
+      return Boolean(parsed.hostname);
+    }
+    if (scheme !== 'mailto:' || parsed.username || parsed.password) {
+      return false;
+    }
+    if (trimmed.slice(7).startsWith('//')) {
+      return false;
+    }
+    const rawFrag = parsed.hash ? parsed.hash.slice(1) : '';
+    const frag = rawFrag ? decodeURIComponent(rawFrag) : '';
+    if (hasDisallowedControlChars(rawFrag, false) || hasDisallowedControlChars(frag, false)) {
+      return false;
+    }
+    if (!parsed.pathname && !parsed.search) {
+      return false;
+    }
+    if (parsed.pathname) {
+      const recipients = decodeURIComponent(parsed.pathname);
+      for (let i = 0; i < recipients.length; i++) {
+        const ch = recipients[i];
+        const code = recipients.charCodeAt(i);
+        if (code <= 0x20 || code === 0x7f || ch === '<' || ch === '>') {
+          return false;
+        }
+      }
+      for (const rcpt of recipients.split(',')) {
+        const at = rcpt.indexOf('@');
+        if (!rcpt || at <= 0 || at === rcpt.length - 1 || rcpt.indexOf('@', at + 1) !== -1) {
+          return false;
+        }
+      }
+    }
+    if (parsed.search) {
+      const query = parsed.search.slice(1);
+      for (const part of query.split('&')) {
+        if (!part) continue;
+        const eq = part.indexOf('=');
+        const rawKey = eq === -1 ? part : part.slice(0, eq);
+        const rawVal = eq === -1 ? '' : part.slice(eq + 1);
+        const key = decodeURIComponent(rawKey.replace(/\+/g, ' '));
+        const keyTrim = key.trim().toLowerCase();
+        if (!keyTrim || hasDisallowedControlChars(key, false)) return false;
+        if (keyTrim === 'attach' || keyTrim === 'attachment') return false;
+        const val = decodeURIComponent(rawVal.replace(/\+/g, ' '));
+        if (hasDisallowedControlChars(val, keyTrim === 'body')) return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export const bridge = {
@@ -466,31 +547,34 @@ export const bridge = {
       } catch {
         currentWindowName = '';
       }
+      let raw: Record<string, unknown>;
       try {
-        const raw = await callGo<Record<string, unknown>>('GetInitialState');
-        const rawTabs = (raw.tabs ?? raw.documents ?? []) as TabDocument[];
-        const rawThemes = Array.isArray(raw.themes)
-          ? raw.themes.map((t) => normalizeTheme(t as Record<string, unknown>))
-          : BUILTIN_THEMES;
-        const rawAssoc = (raw.fileAssoc ?? raw.assoc ?? {}) as Record<string, unknown>;
-        const rawRecent = Array.isArray(raw.recentFiles) ? (raw.recentFiles as RecentFile[]) : [];
-        const rawFolder = (raw.folder as FolderTree | undefined) ?? null;
-        return {
-          tabs: rawTabs.length ? rawTabs : rawFolder ? [] : createInitialFallbackTabs(),
-          activeTabId: raw.activeTabId ? String(raw.activeTabId) : rawTabs[0]?.id,
-          folder: rawFolder,
-          config: { ...DEFAULT_SETTINGS, ...((raw.config as Partial<MarkdownSettings>) ?? {}) },
-          recentFiles: rawRecent,
-          themes: rawThemes.length ? rawThemes : BUILTIN_THEMES,
-          fileAssoc: normalizeAssoc(rawAssoc),
-          appVersion: String(raw.appVersion ?? raw.version ?? '1.0.0'),
-          isWails: true
-        };
-      } catch {
-        wailsActive = false;
+        raw = await callGo<Record<string, unknown>>('GetInitialState');
+      } catch (err) {
+        throw backendError('Unable to initialize Downright backend', err);
       }
+      const rawTabs = (raw.tabs ?? raw.documents ?? []) as TabDocument[];
+      const rawThemes = Array.isArray(raw.themes)
+        ? raw.themes.map((t) => normalizeTheme(t as Record<string, unknown>))
+        : BUILTIN_THEMES;
+      const rawAssoc = (raw.fileAssoc ?? raw.assoc ?? {}) as Record<string, unknown>;
+      const rawRecent = Array.isArray(raw.recentFiles) ? (raw.recentFiles as RecentFile[]) : [];
+      const rawFolder = (raw.folder as FolderTree | undefined) ?? null;
+      return {
+        tabs: rawTabs,
+        activeTabId: raw.activeTabId ? String(raw.activeTabId) : rawTabs[0]?.id,
+        folder: rawFolder,
+        config: { ...DEFAULT_SETTINGS, ...((raw.config as Partial<MarkdownSettings>) ?? {}) },
+        recentFiles: rawRecent,
+        themes: rawThemes.length ? rawThemes : BUILTIN_THEMES,
+        fileAssoc: normalizeAssoc(rawAssoc),
+        appVersion: String(raw.appVersion ?? raw.version ?? '1.0.0'),
+        isWails: true,
+        startupNotice: raw.startupNotice ? String(raw.startupNotice) : undefined
+      };
     }
 
+    // Browser preview mode is strictly dev/browser-only and never touches the filesystem.
     return {
       tabs: createInitialFallbackTabs(),
       folder: fallbackActiveFolder,
@@ -513,8 +597,8 @@ export const bridge = {
     if (wailsActive) {
       try {
         return await callGo<RenderResult>('RenderDocument', id, content, settings, forceFull);
-      } catch {
-        // Fallback if backend unavailable
+      } catch (err) {
+        throw backendError('Render failed', err);
       }
     }
     if (kind === 'plaintext') {
@@ -534,8 +618,8 @@ export const bridge = {
           return { count: raw.length, matches: raw };
         }
         return raw;
-      } catch {
-        // Fallback
+      } catch (err) {
+        throw backendError('Search failed', err);
       }
     }
     return searchMatchesFallback(content, query);
@@ -653,8 +737,8 @@ export const bridge = {
       try {
         const list = await callGo<RecentFile[] | null>('GetRecentFiles');
         return Array.isArray(list) ? list : [];
-      } catch {
-        return [];
+      } catch (err) {
+        throw backendError('Unable to load recent files', err);
       }
     }
     return [...fallbackRecent];
@@ -703,8 +787,8 @@ export const bridge = {
     if (wailsActive) {
       try {
         return await callGo<TabDocument>('NewDocument');
-      } catch {
-        // Fallback
+      } catch (err) {
+        throw backendError('Unable to create a new document', err);
       }
     }
     const n = untitledCounter++;
@@ -731,8 +815,8 @@ export const bridge = {
     if (wailsActive) {
       try {
         return await callGo<TabDocument>('GetStressDocument');
-      } catch {
-        // Fallback
+      } catch (err) {
+        throw backendError('Unable to open stress document', err);
       }
     }
     return {
@@ -746,55 +830,35 @@ export const bridge = {
 
   async saveDocument(id: string, content: string): Promise<SaveResult | null> {
     if (wailsActive) {
-      return await callGo<SaveResult | null>('SaveDocument', id, content);
+      try {
+        return await callGo<SaveResult | null>('SaveDocument', id, content);
+      } catch (err) {
+        throw backendError('Save failed', err);
+      }
     }
-    const meta = fallbackOpenDocs.get(id);
-    if (meta && fallbackFolderStore[meta.path]) {
-      fallbackFolderStore[meta.path] = { ...fallbackFolderStore[meta.path], content };
-      meta.content = content;
-    }
-    return {
-      id,
-      path: meta?.path ?? '',
-      title: meta?.title ?? '',
-      kind: meta?.kind,
-      dirty: false,
-      savedAt: new Date().toISOString()
-    };
+    throw new Error('Saving is unavailable in browser preview mode. Run the desktop app to write files.');
   },
 
   async saveExistingDocument(id: string): Promise<SaveResult | null> {
     if (wailsActive) {
-      return await callGo<SaveResult | null>('SaveExistingDocument', id);
+      try {
+        return await callGo<SaveResult | null>('SaveExistingDocument', id);
+      } catch (err) {
+        throw backendError('Save failed', err);
+      }
     }
-    const meta = fallbackOpenDocs.get(id);
-    return {
-      id,
-      path: meta?.path ?? '',
-      title: meta?.title ?? '',
-      kind: meta?.kind,
-      dirty: false,
-      savedAt: new Date().toISOString()
-    };
+    throw new Error('Saving is unavailable in browser preview mode. Run the desktop app to write files.');
   },
 
   async saveDocumentAs(id: string, content: string): Promise<SaveResult | null> {
     if (wailsActive) {
-      return await callGo<SaveResult | null>('SaveDocumentAs', id, content);
+      try {
+        return await callGo<SaveResult | null>('SaveDocumentAs', id, content);
+      } catch (err) {
+        throw backendError('Save failed', err);
+      }
     }
-    const meta = fallbackOpenDocs.get(id);
-    if (meta && fallbackFolderStore[meta.path]) {
-      fallbackFolderStore[meta.path] = { ...fallbackFolderStore[meta.path], content };
-      meta.content = content;
-    }
-    return {
-      id,
-      path: meta?.path ?? '',
-      title: meta?.title ?? '',
-      kind: meta?.kind,
-      dirty: false,
-      savedAt: new Date().toISOString()
-    };
+    throw new Error('Saving is unavailable in browser preview mode. Run the desktop app to write files.');
   },
 
   async discardDirtyDocuments(): Promise<void> {
@@ -841,15 +905,15 @@ export const bridge = {
   },
 
   async updateConfig(partial: Partial<MarkdownSettings>): Promise<MarkdownSettings> {
-    fallbackConfig = { ...fallbackConfig, ...partial };
-    saveFallbackConfig(fallbackConfig);
     if (wailsActive) {
       try {
         return await callGo<MarkdownSettings>('UpdateConfig', partial);
-      } catch {
-        // Fallback
+      } catch (err) {
+        throw backendError('Unable to save settings', err);
       }
     }
+    fallbackConfig = { ...fallbackConfig, ...partial };
+    saveFallbackConfig(fallbackConfig);
     return { ...fallbackConfig };
   },
 
@@ -858,8 +922,8 @@ export const bridge = {
       try {
         const raw = await callGo<Record<string, unknown>>('GetTheme', themeId);
         if (raw) return normalizeTheme(raw);
-      } catch {
-        // Fallback
+      } catch (err) {
+        throw backendError('Unable to load theme', err);
       }
     }
     return BUILTIN_THEMES.find((t) => t.id === themeId);
@@ -870,8 +934,8 @@ export const bridge = {
       try {
         await callGo<string>('ExportHTML', tab.id, tab.content, settings);
         return;
-      } catch {
-        // Fallback to browser download
+      } catch (err) {
+        throw backendError('Export failed', err);
       }
     }
     exportStandaloneHtmlFallback(tab.title, renderedHtml, settings);
@@ -934,13 +998,13 @@ export const bridge = {
       try {
         await callGo<void>('OpenExternalURL', url);
         return;
-      } catch {
-        // Do not navigate WebView
+      } catch (err) {
+        throw backendError('Unable to open link', err);
       }
     }
-    const lower = url.trim().toLowerCase();
-    if (lower.startsWith('https://') || lower.startsWith('http://') || lower.startsWith('mailto:')) {
-      window.open(url, '_blank', 'noopener,noreferrer');
+    const trimmed = url.trim();
+    if (isSafeBrowserExternalUrl(trimmed)) {
+      window.open(trimmed, '_blank', 'noopener,noreferrer');
     }
   },
 

@@ -107,6 +107,83 @@ func TestClamp(t *testing.T) {
 	}
 }
 
+func TestAutoCheckUpdatesDefaultAndDisable(t *testing.T) {
+	if cfg := Default(); !cfg.AutoCheckUpdates {
+		t.Fatal("AutoCheckUpdates must default to true")
+	}
+
+	dir := t.TempDir()
+	partialPath := filepath.Join(dir, "partial.toml")
+	if err := os.WriteFile(partialPath, []byte("theme = \"sepia\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(partialPath)
+	if err != nil {
+		t.Fatalf("Load(partial) error = %v", err)
+	}
+	if !cfg.AutoCheckUpdates {
+		t.Fatal("omitted autoCheckUpdates must retain the enabled-by-default true value")
+	}
+
+	disabledPath := filepath.Join(dir, "disabled.toml")
+	if err := os.WriteFile(disabledPath, []byte("autoCheckUpdates = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	disabled, err := Load(disabledPath)
+	if err != nil {
+		t.Fatalf("Load(disabled) error = %v", err)
+	}
+	if disabled.AutoCheckUpdates {
+		t.Fatal("explicit autoCheckUpdates = false must disable automatic update checks")
+	}
+
+	roundTripPath := filepath.Join(dir, "roundtrip", "config.toml")
+	want := Default()
+	want.AutoCheckUpdates = false
+	if err := Save(roundTripPath, want); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+	got, err := Load(roundTripPath)
+	if err != nil {
+		t.Fatalf("Load(roundtrip) error = %v", err)
+	}
+	if got.AutoCheckUpdates {
+		t.Fatal("disabled AutoCheckUpdates must survive Save/Load round-trip")
+	}
+}
+
+func TestFrontendDefaultsAndCopyAlignWithAutoChecksDefault(t *testing.T) {
+	themeTS, err := os.ReadFile(filepath.Join("..", "..", "frontend", "src", "lib", "theme.ts"))
+	if err != nil {
+		t.Fatalf("read frontend theme.ts: %v", err)
+	}
+	if !strings.Contains(string(themeTS), "autoCheckUpdates: true") {
+		t.Fatal("frontend DEFAULT_SETTINGS.autoCheckUpdates must match Go default true")
+	}
+	if strings.Contains(string(themeTS), "autoCheckUpdates: false") {
+		t.Fatal("frontend must not default autoCheckUpdates to false")
+	}
+
+	settingsSvelte, err := os.ReadFile(filepath.Join("..", "..", "frontend", "src", "components", "SettingsSheet.svelte"))
+	if err != nil {
+		t.Fatalf("read SettingsSheet.svelte: %v", err)
+	}
+	settingsCopy := string(settingsSvelte)
+	for _, want := range []string{
+		"On by default",
+		"Automatic Update Checks",
+		"id=\"set-auto-updates\"",
+		"turn off anytime with this toggle",
+	} {
+		if !strings.Contains(settingsCopy, want) {
+			t.Fatalf("SettingsSheet.svelte missing auto-update disclosure %q", want)
+		}
+	}
+	if strings.Contains(settingsCopy, "(opt-in") || strings.Contains(settingsCopy, "100% offline") {
+		t.Fatal("SettingsSheet.svelte must not claim update checks are opt-in or the app is 100% offline")
+	}
+}
+
 func TestConfigPath(t *testing.T) {
 	p, err := ConfigPath()
 	if err != nil {

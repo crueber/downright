@@ -7,6 +7,8 @@ import (
 	"html"
 	"sort"
 	"strings"
+
+	"github.com/crueber/downright/internal/theme"
 )
 
 // Options controls optional Markdown extensions and security behavior for Render.
@@ -262,6 +264,10 @@ func extractSnippet(line string, relIdx, matchLen int) string {
 	return out
 }
 
+// exportCSPMeta locks standalone exports to offline styles and raster data images only:
+// no scripts, no remote network fetches, no frames/objects, and no form actions.
+const exportCSPMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'none'; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">` + "\n"
+
 // ExportHTML builds a self-contained, 100% offline standalone HTML document styled with the given theme tokens.
 func ExportHTML(title string, res RenderResult, themeTokens map[string]string, proseFont, viewerWidth string, viewerMaxWidth int) string {
 	if strings.TrimSpace(title) == "" {
@@ -286,21 +292,25 @@ func ExportHTML(title string, res RenderResult, themeTokens map[string]string, p
 	b.WriteString(proseFont)
 	b.WriteString("\" data-viewer-width=\"")
 	b.WriteString(viewerWidth)
-	b.WriteString("\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>")
+	b.WriteString("\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
+	b.WriteString(exportCSPMeta)
+	b.WriteString("<title>")
 	b.WriteString(html.EscapeString(title))
 	b.WriteString("</title>\n<style>\n:root {\n")
 
-	// Emit theme CSS variables in deterministic order, rejecting unsafe values.
+	// Emit allowlisted theme CSS variables in deterministic order with strict sanitization.
 	keys := make([]string, 0, len(themeTokens))
 	for k := range themeTokens {
-		if strings.HasPrefix(k, "--") {
+		if theme.IsSemanticTokenKey(k) {
 			keys = append(keys, k)
 		}
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		v := strings.ReplaceAll(themeTokens[k], "</", "")
-		v = strings.ReplaceAll(v, ";", "")
+		v := theme.SanitizeTokenValue(themeTokens[k])
+		if v == "" {
+			continue
+		}
 		fmt.Fprintf(&b, "  %s: %s;\n", k, v)
 	}
 	fmt.Fprintf(&b, "  --dr-viewer-max-width: %dpx;\n", viewerMaxWidth)

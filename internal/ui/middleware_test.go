@@ -145,6 +145,61 @@ func TestLightboxCSS_NoStretchingAndPrintHidden(t *testing.T) {
 	}
 }
 
+func TestModalFocusTrapAndPreviewImageAccessibility(t *testing.T) {
+	srcRoot := filepath.Join("..", "..", "frontend", "src")
+	read := func(rel string) string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(srcRoot, rel))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		return string(raw)
+	}
+
+	trapSrc := read(filepath.Join("lib", "focusTrap.ts"))
+	for _, required := range []string{
+		"export function focusTrap",
+		"ev.key === 'Escape'",
+		"ev.key !== 'Tab'",
+		"restore.isConnected",
+	} {
+		if !strings.Contains(trapSrc, required) {
+			t.Fatalf("focusTrap.ts missing %q", required)
+		}
+	}
+
+	modals := []struct {
+		rel    string
+		marker string
+	}{
+		{"components/SettingsSheet.svelte", `aria-modal="true"`},
+		{"components/ShortcutsModal.svelte", `aria-modal="true"`},
+		{"components/ImageLightbox.svelte", `aria-modal="true"`},
+		{"components/UnsavedChangesModal.svelte", `aria-modal="true"`},
+	}
+	for _, modal := range modals {
+		src := read(modal.rel)
+		if !strings.Contains(src, modal.marker) || !strings.Contains(src, "use:focusTrap") {
+			t.Errorf("%s must keep aria-modal and use the shared focusTrap action", modal.rel)
+		}
+	}
+
+	previewSrc := read(filepath.Join("components", "PreviewPane.svelte"))
+	for _, required := range []string{
+		"function decoratePreviewImages",
+		"img.closest('a')",
+		"img.setAttribute('role', 'button')",
+		"img.setAttribute('aria-label'",
+		"function handlePreviewKeydown",
+		"ev.key !== 'Enter' && ev.key !== ' '",
+		"onkeydown={handlePreviewKeydown}",
+	} {
+		if !strings.Contains(previewSrc, required) {
+			t.Errorf("PreviewPane.svelte missing standalone-image keyboard accessibility marker %q", required)
+		}
+	}
+}
+
 func TestAppService_RenderDocument_IncrementalSlimPayload(t *testing.T) {
 	tmp := t.TempDir()
 	svc, err := ops.NewService(ops.ServiceOptions{
@@ -310,6 +365,141 @@ func TestFocusModeAndShortcutsCSS_GeometryAndPrint(t *testing.T) {
 	}
 }
 
+type staticAssetResolver struct {
+	path string
+}
+
+func (r staticAssetResolver) ResolveLocalAsset(docID, relPath string) (string, error) {
+	return r.path, nil
+}
+
+func TestSecurityMiddleware_AssetEndpointRestrictsImageTypes(t *testing.T) {
+	tmp := t.TempDir()
+	docDir := filepath.Join(tmp, "notes")
+	if err := os.MkdirAll(docDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mdPath := filepath.Join(docDir, "doc.md")
+	if err := os.WriteFile(mdPath, []byte("# Doc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docDir, "notes.txt"), []byte("top-secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docDir, "page.html"), []byte("<script>alert(1)</script>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docDir, "vector.svg"), []byte("<svg onload=alert(1)/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docDir, "pic.png"), []byte{0x89, 0x50, 0x4E, 0x47}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := doc.NewManager(filepath.Join(tmp, "rec"), nil)
+	defer mgr.CloseAll()
+	opened, err := mgr.OpenFile(mdPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := SecurityMiddleware(mgr, func() bool { return false })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+
+	// Non-image files inside the document directory must be forbidden.
+	for _, name := range []string{"notes.txt", "page.html"} {
+		u := "/__downright_asset__?doc=" + url.QueryEscape(opened.ID) + "&path=" + url.QueryEscape(name)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, u, nil))
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("GET %s = %d, want 403 (%s)", name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Local SVG assets serve with sandbox + nosniff protections.
+	svgURL := "/__downright_asset__?doc=" + url.QueryEscape(opened.ID) + "&path=vector.svg"
+	recSVG := httptest.NewRecorder()
+	handler.ServeHTTP(recSVG, httptest.NewRequest(http.MethodGet, svgURL, nil))
+	if recSVG.Code != http.StatusOK {
+		t.Fatalf("GET vector.svg = %d (%s)", recSVG.Code, recSVG.Body.String())
+	}
+	if ct := recSVG.Header().Get("Content-Type"); !strings.HasPrefix(ct, "image/svg+xml") {
+		t.Fatalf("vector.svg Content-Type = %q, want image/svg+xml", ct)
+	}
+	if nosniff := recSVG.Header().Get("X-Content-Type-Options"); nosniff != "nosniff" {
+		t.Fatalf("vector.svg X-Content-Type-Options = %q, want nosniff", nosniff)
+	}
+	csp := recSVG.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "sandbox") {
+		t.Fatalf("vector.svg CSP = %q, want sandboxed policy", csp)
+	}
+
+	// Allowed raster image still serves with an explicit image content type.
+	okURL := "/__downright_asset__?doc=" + url.QueryEscape(opened.ID) + "&path=pic.png"
+	recOK := httptest.NewRecorder()
+	handler.ServeHTTP(recOK, httptest.NewRequest(http.MethodGet, okURL, nil))
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("GET pic.png = %d (%s)", recOK.Code, recOK.Body.String())
+	}
+	if ct := recOK.Header().Get("Content-Type"); !strings.HasPrefix(ct, "image/png") {
+		t.Fatalf("pic.png Content-Type = %q, want image/png", ct)
+	}
+	if nosniff := recOK.Header().Get("X-Content-Type-Options"); nosniff != "nosniff" {
+		t.Fatalf("pic.png X-Content-Type-Options = %q, want nosniff", nosniff)
+	}
+
+	// A custom resolver returning a non-image path must also be rejected by the handler.
+	secretPath := filepath.Join(docDir, "notes.txt")
+	stub := SecurityMiddleware(staticAssetResolver{path: secretPath}, func() bool { return false })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("next handler should not be called")
+	}))
+	recStub := httptest.NewRecorder()
+	stub.ServeHTTP(recStub, httptest.NewRequest(http.MethodGet, "/__downright_asset__?doc=x&path=y", nil))
+	if recStub.Code != http.StatusForbidden {
+		t.Fatalf("stub resolver text file = %d, want 403", recStub.Code)
+	}
+}
+
+func TestSecurityMiddleware_AssetEndpointRejectsOversizedImage(t *testing.T) {
+	tmp := t.TempDir()
+	docDir := filepath.Join(tmp, "notes")
+	if err := os.MkdirAll(docDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mdPath := filepath.Join(docDir, "doc.md")
+	if err := os.WriteFile(mdPath, []byte("# Doc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bigImg := filepath.Join(docDir, "huge.png")
+	f, err := os.Create(bigImg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(doc.MaxAssetBytes + 1); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := doc.NewManager(filepath.Join(tmp, "rec"), nil)
+	defer mgr.CloseAll()
+	opened, err := mgr.OpenFile(mdPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := SecurityMiddleware(mgr, func() bool { return false })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	u := "/__downright_asset__?doc=" + url.QueryEscape(opened.ID) + "&path=huge.png"
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, u, nil))
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("GET oversized asset = %d, want 413 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
 func TestSecurityMiddlewareWithTheme_InjectsInitialTheme(t *testing.T) {
 	baseHTML := `<!doctype html>
 <html lang="en" data-theme="alabaster" data-theme-mode="light" data-prose="serif" data-viewer-width="static" data-editor-width="static">
@@ -398,6 +588,58 @@ func TestSecurityMiddlewareWithTheme_InjectsInitialTheme(t *testing.T) {
 	handler.ServeHTTP(recJS, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
 	if recJS.Body.String() != "console.log('ok');" || strings.Contains(recJS.Body.String(), "dr-boot-theme") {
 		t.Fatalf("asset response altered: %q", recJS.Body.String())
+	}
+}
+
+func TestSecurityMiddlewareWithTheme_SanitizesMaliciousTokenKeysAndValues(t *testing.T) {
+	baseHTML := `<!doctype html>
+<html lang="en" data-theme="alabaster" data-theme-mode="light" data-prose="serif" data-viewer-width="static" data-editor-width="static">
+<head><title>Downright</title></head>
+<body><div id="app"></div></body>
+</html>`
+	nextHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(baseHTML))
+	})
+	hostile := theme.Theme{
+		ID:     "hostile",
+		Dark:   false,
+		Source: theme.SourceUser,
+		Tokens: map[string]string{
+			"--dr-bg":             "#102030",
+			"--dr-text":           "#F0F4F8",
+			"--dr-surface":        "#111111",
+			"--dr-accent":         "</style><script>alert(1)</script>",
+			"--dr-border":         "red;} body { background:url(https://evil.test/x) }",
+			"--dr-note":           "red; } </style><script>alert(2)</script>",
+			"--evil-token":        "1; } body { display:none }",
+			"--dr-unlisted-token": "#abcdef",
+			"--dr-shadow":         "0 1px 2px rgba(0,0,0,.2)",
+		},
+	}
+	handler := SecurityMiddlewareWithTheme(nil, nil, func() (theme.Theme, config.Config) {
+		return hostile, config.Default()
+	})(nextHandler)
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`--dr-bg:#102030`, `--dr-text:#F0F4F8`, `--dr-surface:#111111`, `--dr-shadow:0 1px 2px rgba(0,0,0,.2)`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected safe token %q in boot HTML:\n%s", want, body)
+		}
+	}
+	for _, forbidden := range []string{"<script>", "javascript:", "evil.test", "--evil-token", "--dr-unlisted-token", "--dr-accent:", "--dr-border:", "--dr-note:", `</style><script>`} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("forbidden token content %q leaked into boot HTML:\n%s", forbidden, body)
+		}
+	}
+	// The only closing </style> must belong to the injected boot style itself.
+	if got := strings.Count(strings.ToLower(body), "</style>"); got != 1 {
+		t.Fatalf("expected exactly 1 </style> in boot HTML, got %d:\n%s", got, body)
 	}
 }
 

@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-17
+
+### Security
+- **Custom theme and CSS sanitization:** Added custom theme token key/value allowlists, `schema_version` / `version` validation, `\\\r?\n` line-continuation and escape decoding before `</style` stripping, SVG `data:` URI blocking, and balanced `image-set(...)` sanitization across Go and frontend validators (`internal/theme`, `frontend/src/lib/theme.ts`), plus `ReplaceAllLiteralString` boot-style injection and standalone HTML export CSP headers.
+- **Sandboxed local assets & HTML sanitization:** Enabled local `.svg` image serving via single-descriptor `doc.OpenValidatedAsset` (closing TOCTOU races) with `Content-Type: image/svg+xml`, `X-Content-Type-Options: nosniff`, and strict `default-src 'none'; style-src 'unsafe-inline'; sandbox` CSP headers; enforced raster-only `data:` image URLs, `<a>` data-URL stripping, and current-document `/__downright_asset__` rebinding (`internal/doc`, `internal/markdown`, `internal/ui`).
+- **Unified `mailto:` & file-input validation:** Shared `markdown.ValidateMailtoURL` across Markdown rendering, `bluemonday`, external link opening (`internal/ops`), and browser preview fallbacks (supporting `mailto:?subject=...` and `body=` newlines while blocking `attach`/`attachment`, header CRLF, and malformed recipients); constrained test-only update host overrides; enforced canonical symlink containment in folder scans plus regular-file and byte limits (`16 MiB` doc/stdin, `64 MiB` asset).
+- **Fail-closed release signing & update verification:** Enforced fail-closed Ed25519 + SHA-256 verification across the updater client, release packaging, exact 16-artifact matrix verification, and pinned `appimagetool`/`rcodesign` checksums; preserved automatic update checks enabled by default (deferred 1.5 s post-launch, one-toggle off in Settings).
+
+### Added
+- **Startup crash recovery & conflict detection:** Automatically scan and restore validated `.swap.json` recovery buffers as dirty tabs on startup, detect post-crash external disk edits (`ExternalModified`) to prevent unsafe auto-saves, clear stale swap files matching disk, and consume one-time startup/recovery notices cleanly (`internal/doc`, `internal/ops`, `internal/ui`).
+- **Frontend verification & performance budget gates:** Added `svelte-check` typechecking and Vitest unit tests (`make frontend-test`), wired automated `make perf-check` (`<50 ms` local 500 KB render gate) and core `<250 ms` startup budget assertions into CI workflows, and added offline license/`NOTICE` verification (`scripts/check-licenses.sh`).
+
+### Fixed
+- **Rendering, editor sync & watcher stability:** Moved live Markdown rendering to a single-pass server-owned path (`ops.Service.UpdateDocument`), preserved zero-valued `lineShiftAfter` anchor shifts (including full cache refreshes in `PreviewPane`), short-circuited unmodified normalized `UpdateContent` calls and programmatic CodeMirror reloads, fixed `watchedDirs` refcounts and `watchLoop` `AfterFunc` shutdown synchronization, and degraded gracefully on corrupt `recent.json` or theme-watcher errors.
+- **CLI, accessibility, UI errors & cross-packaging:** Made static CLI commands (`version`, `themes`) lightweight and one-shot commands (`assoc`, `update`, `render`, `check`) non-mutating and swap-bypassing with non-zero exit when `update --check` reports errors; fixed stacked modal focus traps (`focusTrap.ts`), `OpenTabsPopover` keyboard routing, dirty-tab update gating (`SettingsSheet`/`UpdateBanner`), visible UI error notices across handlers, UDIF `koly` trailer checks at `EOF-512` (`build-dmg.sh`), `APPIMAGE_ARCH` mapping, and prerelease-safe Windows metadata/NSIS cleanup.
+
 ## [0.3.1] - 2026-12-17
 
 ### Fixed

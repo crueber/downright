@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Downright — Snappy Offline Markdown Viewer &amp; Editor</title>
-  <meta name="description" content="Pure-Go + Wails v3 desktop Markdown viewer, editor, and split workspace. Opens 500 KB files in milliseconds with zero telemetry or outbound traffic.">
+  <meta name="description" content="Pure-Go + Wails v3 desktop Markdown viewer, editor, and split workspace. Opens 500 KB files in milliseconds with zero telemetry, analytics, or user accounts.">
   <link rel="canonical" href="https://crueber.github.io/downright/">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="manifest" href="site.webmanifest">
@@ -14,7 +14,7 @@
   <meta property="og:site_name" content="Downright">
   <meta property="og:url" content="https://crueber.github.io/downright/">
   <meta property="og:title" content="Downright — Snappy Offline Markdown Viewer &amp; Editor">
-  <meta property="og:description" content="Pure-Go + Wails v3 desktop Markdown viewer, editor, and split workspace. Opens 500 KB files in milliseconds with zero telemetry or outbound traffic.">
+  <meta property="og:description" content="Pure-Go + Wails v3 desktop Markdown viewer, editor, and split workspace. Opens 500 KB files in milliseconds with zero telemetry, analytics, or user accounts.">
   <meta property="og:image" content="https://crueber.github.io/downright/img/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -22,7 +22,7 @@
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Downright — Snappy Offline Markdown Viewer &amp; Editor">
-  <meta name="twitter:description" content="Pure-Go + Wails v3 desktop Markdown viewer, editor, and split workspace. Opens 500 KB files in milliseconds with zero telemetry or outbound traffic.">
+  <meta name="twitter:description" content="Pure-Go + Wails v3 desktop Markdown viewer, editor, and split workspace. Opens 500 KB files in milliseconds with zero telemetry, analytics, or user accounts.">
   <meta name="twitter:image" content="https://crueber.github.io/downright/img/og.png">
   <meta name="twitter:image:alt" content="Downright Editorial Ink &amp; Paper desktop Markdown split view showcase">
 
@@ -148,7 +148,7 @@
           <article class="metric-card">
             <div class="metric-val">~35 ms</div>
             <div class="metric-label">500 KB Render Gate</div>
-            <div class="metric-note">Full goldmark + chroma + bluemonday pass verified via <code>make bench</code> (&lt; 50 ms budget).</div>
+            <div class="metric-note">Default goldmark + chroma render pass verified via <code>make bench</code> (&lt; 50 ms budget; sanitized raw-HTML mode adds bluemonday).</div>
           </article>
           <article class="metric-card">
             <div class="metric-val">0 px</div>
@@ -204,7 +204,7 @@
           </article>
           <article class="feature-card">
             <h3>Safe-by-Default Security</h3>
-            <p>Untrusted HTML is escaped by default (or constrained to a strict sanitized subset), local image assets are directory-confined, and updates verify Ed25519 + SHA-256 signatures.</p>
+            <p>Untrusted HTML is escaped by default (or constrained to a strict sanitized subset), local image assets are directory-confined, and updates verify each artifact's SHA-256 digest and Ed25519 <code>.sig</code> signature. Automatic update checks are on by default and can be turned off with one toggle in Settings.</p>
           </article>
           <article class="feature-card">
             <h3>Atomic Saves, Auto-Save &amp; Unsaved Guard</h3>
@@ -264,7 +264,7 @@
         <div class="band-head">
           <div class="band-kicker">Install</div>
           <h2>Cross-platform native packages.</h2>
-          <p>Every platform target is compiled from reproducible Go toolchains and checksummed in <code>SHA256SUMS</code>.</p>
+          <p>Every platform target is compiled from reproducible Go toolchains, checksummed in <code>SHA256SUMS</code>, and paired with a per-artifact Ed25519 <code>.sig</code> sidecar.</p>
         </div>
 
         <div class="cards-grid">
@@ -283,7 +283,7 @@
         </div>
 
         <div class="download-note">
-          <strong>Self-signed builds &amp; Ed25519 updates:</strong> Public installers use self-signed OS packaging on first install and verify subsequent in-app upgrades via offline Ed25519 + SHA-256 checks against GitHub Releases.
+          <strong>Self-signed builds &amp; Ed25519 updates:</strong> Public installers use self-signed OS packaging on first install and verify subsequent in-app upgrades via offline Ed25519 signatures over artifact SHA-256 digests against GitHub Releases.
         </div>
       </div>
     </section>
@@ -342,14 +342,14 @@ make check
           <details class="faq-item">
             <summary>Why does macOS or Windows warn on the first launch?</summary>
             <div class="faq-body">
-              <p>Release installers use self-signed OS packaging rather than paid Apple Developer notarization or Windows Authenticode certificates. On macOS, open <strong>System Settings &rsaquo; Privacy &amp; Security</strong> and choose <strong>Open Anyway</strong> once (or run <code>xattr -d com.apple.quarantine ~/Downloads/Downright-*.dmg</code>). On Windows SmartScreen, click <strong>More info &rsaquo; Run anyway</strong>. Subsequent in-app upgrades verify Ed25519 + SHA-256 signatures automatically. Want to help fund Apple notarization? <a href="https://github.com/sponsors/crueber" target="_blank" rel="noopener">Sponsor @crueber on GitHub</a>.</p>
+              <p>Release installers use self-signed OS packaging rather than paid Apple Developer notarization or Windows Authenticode certificates. On macOS, open <strong>System Settings &rsaquo; Privacy &amp; Security</strong> and choose <strong>Open Anyway</strong> once (or run <code>xattr -d com.apple.quarantine ~/Downloads/Downright-*.dmg</code>). On Windows SmartScreen, click <strong>More info &rsaquo; Run anyway</strong>. Subsequent in-app upgrades verify the artifact SHA-256 digest and Ed25519 signature automatically. Want to help fund Apple notarization? <a href="https://github.com/sponsors/crueber" target="_blank" rel="noopener">Sponsor @crueber on GitHub</a>.</p>
             </div>
           </details>
 
           <details class="faq-item">
             <summary>Does Downright send any data or telemetry over the network?</summary>
             <div class="faq-body">
-              <p>No. Downright runs strictly offline with zero telemetry, analytics, or user accounts, enforces a <code>default-src 'none'</code> WebView Content Security Policy, and blocks remote images by default (<code>0</code> untrusted outbound bytes). Network requests only happen if you opt into remote images in Settings or trigger an update check against GitHub Releases.</p>
+              <p>No telemetry, analytics, tracking, or user accounts. Downright runs offline with a <code>default-src 'none'</code> WebView Content Security Policy and blocks remote images by default (<code>0</code> untrusted outbound bytes). Automatic update checks are enabled by default: about 1.5 seconds after launch, Downright asynchronously checks allow-listed GitHub Releases for a signed update (Ed25519 signature over the artifact's SHA-256 digest) without blocking startup. You can turn them off anytime with one toggle in <strong>Settings → Updates &amp; Verification → Automatic Update Checks</strong>. Network requests also occur if you opt into remote images or trigger a manual check; document rendering never fetches remote content.</p>
             </div>
           </details>
 

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -293,6 +294,30 @@ func TestAppServiceRecentFilesAndPruning(t *testing.T) {
 	}
 }
 
+func TestAppServiceOpenExternalURLMailtoValidation(t *testing.T) {
+	appSvc, _, _ := newTestAppService(t)
+	for _, good := range []string{
+		"mailto:user@example.com?subject=Hi",
+		"mailto:user@example.com?subject=Hi&body=line1%0d%0aline2",
+		"mailto:?subject=Feedback&body=Hello%0AWorld",
+	} {
+		if err := appSvc.OpenExternalURL(good); err != nil {
+			t.Fatalf("valid mailto URL %q rejected: %v", good, err)
+		}
+	}
+	for _, bad := range []string{
+		"mailto:",
+		"mailto:user@example.com\r\nBcc:evil@example.com",
+		"mailto:user@example.com?subject=hi%0d%0aBcc:evil@example.com",
+		"mailto:user@example.com?attach=/etc/passwd",
+		"javascript:alert(1)",
+	} {
+		if err := appSvc.OpenExternalURL(bad); err == nil {
+			t.Fatalf("OpenExternalURL(%q) expected error", bad)
+		}
+	}
+}
+
 func TestFormatRecentMenuLabelsDisambiguatesDuplicates(t *testing.T) {
 	files := []config.RecentFile{
 		{Path: "/work/app-a/README.md", Title: "README.md"},
@@ -462,6 +487,92 @@ func TestAppServiceExportHTMLDoesNotDirtyCleanDocument(t *testing.T) {
 	}
 	if dirty := appSvc.GetDirtyDocuments(); len(dirty) != 0 {
 		t.Fatalf("ExportHTML mutated dirty state unexpectedly: %+v", dirty)
+	}
+}
+
+func TestAppServiceRenderDocumentSinglePassIncrementalAndForceFull(t *testing.T) {
+	appSvc, svc, _ := newTestAppService(t)
+	view, err := svc.OpenStdin("render.md", "# Title\n\nFirst paragraph.\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	docID := view.Document.ID
+
+	inc, err := appSvc.RenderDocument(docID, "# Title\n\nSecond paragraph.\n", config.Default(), false)
+	if err != nil {
+		t.Fatalf("incremental RenderDocument failed: %v", err)
+	}
+	if !inc.Incremental || inc.FullReplace || len(inc.Patches) == 0 || inc.HTML != "" {
+		t.Fatalf("unexpected incremental result: %+v", inc)
+	}
+
+	full, err := appSvc.RenderDocument(docID, "# Title\n\nThird paragraph.\n", config.Default(), true)
+	if err != nil {
+		t.Fatalf("force-full RenderDocument failed: %v", err)
+	}
+	if !full.FullReplace || full.Incremental || !strings.Contains(full.HTML, "Third paragraph") || len(full.Blocks) == 0 {
+		t.Fatalf("unexpected force-full result: fullReplace=%v incremental=%v blocks=%d", full.FullReplace, full.Incremental, len(full.Blocks))
+	}
+	doc, ok := svc.GetDocument(docID)
+	if !ok || !strings.Contains(doc.Content, "Third paragraph") {
+		t.Fatalf("document content not updated: %+v", doc)
+	}
+
+	if _, err := appSvc.RenderDocument("missing-doc", "# Missing\n", config.Default(), false); err == nil {
+		t.Fatal("expected RenderDocument on missing document to return an error")
+	}
+}
+
+func TestAppServiceRenderDocumentUsesServerConfig(t *testing.T) {
+	appSvc, svc, _ := newTestAppService(t)
+	src := "---\ntitle: Config Test\n---\n\n# Heading\n"
+	view, err := svc.OpenStdin("frontmatter.md", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	docID := view.Document.ID
+
+	first, err := appSvc.RenderDocument(docID, src, config.Default(), true)
+	if err != nil {
+		t.Fatalf("RenderDocument failed: %v", err)
+	}
+	if !strings.Contains(first.HTML, "dr-frontmatter") {
+		t.Fatalf("expected frontmatter block with default server config")
+	}
+	if _, err := appSvc.UpdateConfig(json.RawMessage(`{"frontmatter":false}`)); err != nil {
+		t.Fatalf("UpdateConfig failed: %v", err)
+	}
+	second, err := appSvc.RenderDocument(docID, src, config.Default(), true)
+	if err != nil {
+		t.Fatalf("RenderDocument after config update failed: %v", err)
+	}
+	if strings.Contains(second.HTML, "dr-frontmatter") {
+		t.Fatalf("expected server config frontmatter=false to disable frontmatter block")
+	}
+}
+
+func TestAppServiceExportHTMLOverrideDoesNotPersistConfig(t *testing.T) {
+	appSvc, svc, root := newTestAppService(t)
+	mdPath := filepath.Join(root, "themed.md")
+	src := "# Themed\n\nBody.\n"
+	if err := os.WriteFile(mdPath, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	view, err := svc.OpenFile(mdPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	override := svc.GetConfig()
+	override.Theme = "charcoal"
+	out, err := appSvc.ExportHTML(view.Document.ID, src, override)
+	if err != nil {
+		t.Fatalf("ExportHTML failed: %v", err)
+	}
+	if !strings.Contains(out, "#18181B") {
+		t.Fatalf("expected override theme tokens in exported HTML")
+	}
+	if got := svc.GetConfig().Theme; got != "alabaster" {
+		t.Fatalf("ExportHTML persisted theme %q, want alabaster", got)
 	}
 }
 

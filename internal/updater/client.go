@@ -30,15 +30,18 @@ type UpdateInfo struct {
 	AssetName      string `json:"assetName,omitempty"`
 	Verified       bool   `json:"verified"`
 	Message        string `json:"message"`
+	Error          string `json:"error,omitempty"`
 }
 
 // Options configures a Client.
 type Options struct {
-	Repo             string
-	CurrentVersion   string
-	PublicKeyHex     string
-	BaseURL          string
-	ExtraAllowedHost string // ONLY for unit tests.
+	Repo           string
+	CurrentVersion string
+	PublicKeyHex   string
+	BaseURL        string
+	// extraAllowedHost is an unexported test-only hook for local httptest
+	// servers; production callers cannot widen the outbound allow-list.
+	extraAllowedHost string
 	HTTPTransport    http.RoundTripper
 	ExecutablePath   string
 	SkipRestart      bool
@@ -93,7 +96,7 @@ func NewClient(opts Options) (*Client, error) {
 
 	allowTransport := &AllowListTransport{
 		Base:             opts.HTTPTransport,
-		ExtraAllowedHost: opts.ExtraAllowedHost,
+		extraAllowedHost: opts.extraAllowedHost,
 	}
 	captureTransport := &releaseCaptureTransport{base: allowTransport}
 	httpClient := &http.Client{
@@ -157,11 +160,25 @@ func (c *Client) Check(ctx context.Context) (UpdateInfo, error) {
 		}, nil
 	}
 
+	if len(c.pubKey) == 0 {
+		msg := "Update checks require a built-in Ed25519 signing public key; refusing unverified update metadata."
+		return UpdateInfo{
+			CurrentVersion: c.currentVersion,
+			Available:      false,
+			Verified:       false,
+			Message:        msg,
+			Error:          msg,
+		}, nil
+	}
+
 	rel, err := c.updater.Check(ctx)
 	if err != nil {
 		return UpdateInfo{
 			CurrentVersion: c.currentVersion,
+			Available:      false,
+			Verified:       false,
 			Message:        err.Error(),
+			Error:          err.Error(),
 		}, err
 	}
 	if rel == nil {
@@ -173,14 +190,28 @@ func (c *Client) Check(ctx context.Context) (UpdateInfo, error) {
 		}, nil
 	}
 
-	verified := false
-	if rel.Verification != nil && len(rel.Verification.Digest) > 0 && len(rel.Verification.Signature) > 0 && len(c.pubKey) > 0 {
-		verified = ed25519.Verify(c.pubKey, rel.Verification.Digest, rel.Verification.Signature)
+	if rel.Verification == nil || len(rel.Verification.Digest) == 0 || len(rel.Verification.Signature) == 0 {
+		msg := fmt.Sprintf("Update %s is missing Ed25519 signature metadata; refusing to offer an unverified update.", rel.Version)
+		return UpdateInfo{
+			CurrentVersion: c.currentVersion,
+			LatestVersion:  rel.Version,
+			Available:      false,
+			Verified:       false,
+			Message:        msg,
+			Error:          msg,
+		}, nil
 	}
 
-	msg := fmt.Sprintf("Update %s is available.", rel.Version)
-	if !verified && len(c.pubKey) > 0 {
-		msg = fmt.Sprintf("Update %s is available, but signature metadata could not be verified.", rel.Version)
+	if !ed25519.Verify(c.pubKey, rel.Verification.Digest, rel.Verification.Signature) {
+		msg := fmt.Sprintf("Update %s failed Ed25519 signature verification; refusing to offer an unverified update.", rel.Version)
+		return UpdateInfo{
+			CurrentVersion: c.currentVersion,
+			LatestVersion:  rel.Version,
+			Available:      false,
+			Verified:       false,
+			Message:        msg,
+			Error:          msg,
+		}, nil
 	}
 
 	return UpdateInfo{
@@ -189,8 +220,8 @@ func (c *Client) Check(ctx context.Context) (UpdateInfo, error) {
 		Available:      true,
 		ReleaseNotes:   rel.Notes,
 		AssetName:      rel.Artifact.Filename,
-		Verified:       verified,
-		Message:        msg,
+		Verified:       true,
+		Message:        fmt.Sprintf("Update %s is available and verified (Ed25519 + SHA-256).", rel.Version),
 	}, nil
 }
 
@@ -202,6 +233,9 @@ func (c *Client) Apply(ctx context.Context, onProgress func(written, total int64
 
 	if managed, by := DetectManagedInstall(c.exePath); managed {
 		return fmt.Errorf("updater: self-update is disabled for %s installations", by)
+	}
+	if len(c.pubKey) == 0 {
+		return errors.New("updater: refusing to apply an update without a configured Ed25519 public key")
 	}
 
 	c.host.setProgressCallback(onProgress)

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { focusTrap } from '../lib/focusTrap';
   import type { LightboxImage } from '../lib/types';
 
   interface Props {
@@ -44,12 +44,6 @@
     displayH = img?.naturalHeight ?? 0;
   });
 
-  $effect(() => {
-    if (open && current) {
-      void tick().then(() => closeBtnEl?.focus());
-    }
-  });
-
   function handleImgLoad(ev: Event): void {
     const el = ev.currentTarget as HTMLImageElement | null;
     if (!el) return;
@@ -66,12 +60,6 @@
   }
 
   function handleKeydown(ev: KeyboardEvent): void {
-    if (ev.key === 'Escape') {
-      ev.preventDefault();
-      ev.stopPropagation();
-      onClose();
-      return;
-    }
     if (ev.key === 'ArrowLeft' && hasMultiple) {
       ev.preventDefault();
       ev.stopPropagation();
@@ -95,6 +83,7 @@
   aria-modal="true"
   aria-label={caption ? `Image preview: ${caption}` : 'Image preview'}
   tabindex="-1"
+  use:focusTrap={{ active: open && current !== null, onEscape: onClose, initialFocus: () => closeBtnEl }}
   onclick={handleBackdropClick}
   onkeydown={handleKeydown}
 >

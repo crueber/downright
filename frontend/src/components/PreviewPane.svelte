@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import { applyAnchorLineShift } from '../lib/anchorShift';
   import { clearDomHighlights, highlightDomMatches } from '../lib/previewEngine';
   import type { LightboxImage, RenderResult } from '../lib/types';
 
@@ -39,7 +40,7 @@
   let lastThemeVersion = '';
   let lastActiveHeadingId = '';
   let cachedHeadings: HTMLElement[] = [];
-  let cachedAnchors: Array<{ el: HTMLElement; line: number }> = [];
+  let cachedAnchors: Array<{ el: HTMLElement; line: number; endLine?: number }> = [];
   let scrollRafId: number | null = null;
   let isPointerInteracting = false;
   let suppressScrollUntilRaf = 0;
@@ -143,9 +144,11 @@
             }
             hit.chunk.replaceChild(newEl, oldEl);
             if (!needsFullCacheRefresh && cachedAnchors[patch.index]) {
+              const newElData = (newEl as HTMLElement).dataset;
               cachedAnchors[patch.index] = {
                 el: newEl as HTMLElement,
-                line: patch.block?.startLine ?? (Number((newEl as HTMLElement).dataset.lineStart) || 1)
+                line: patch.block?.startLine ?? (Number(newElData.lineStart) || 1),
+                endLine: newElData.lineEnd ? Number(newElData.lineEnd) : undefined
               };
             } else {
               needsFullCacheRefresh = true;
@@ -165,9 +168,9 @@
     // Chunk-level patches
     const deletes = patches.filter((p) => p.op === 'delete' || p.op === 'remove').sort((a, b) => b.index - a.index);
     for (const del of deletes) {
-      const target =
+      const target: Element | null =
         (del.id ? proseEl.querySelector(`#${CSS.escape(del.id)}`) : null) ??
-        proseEl.children[del.index];
+        proseEl.children[del.index] ?? null;
       if (target && target.parentElement === proseEl) {
         proseEl.removeChild(target);
       }
@@ -182,9 +185,9 @@
         const refNode = proseEl.children[patch.index] ?? null;
         proseEl.insertBefore(newEl, refNode);
       } else {
-        const existing =
+        const existing: Element | null =
           (patch.id ? proseEl.querySelector(`#${CSS.escape(patch.id)}`) : null) ??
-          proseEl.children[patch.index];
+          proseEl.children[patch.index] ?? null;
         if (existing && existing.parentElement === proseEl) {
           proseEl.replaceChild(newEl, existing);
         } else {
@@ -197,20 +200,12 @@
   }
 
   function applyAnchorShift(result: RenderResult): void {
-    if (!result.incremental || !result.lineShiftDelta || result.lineShiftAfter === undefined) {
-      return;
-    }
-    const delta = result.lineShiftDelta;
-    for (let i = result.lineShiftAfter; i < cachedAnchors.length; i++) {
-      const item = cachedAnchors[i];
-      const nextLine = Math.max(1, item.line + delta);
-      item.line = nextLine;
-      item.el.dataset.lineStart = String(nextLine);
-      if (item.el.dataset.lineEnd) {
-        const nextEnd = Math.max(nextLine, Number(item.el.dataset.lineEnd) + delta);
-        item.el.dataset.lineEnd = String(nextEnd);
+    applyAnchorLineShift(cachedAnchors, result, (item) => {
+      item.el.dataset.lineStart = String(item.line);
+      if (item.endLine !== undefined) {
+        item.el.dataset.lineEnd = String(item.endLine);
       }
-    }
+    });
   }
 
   async function hydrateExtensions(forceMermaidRerender = false): Promise<void> {
@@ -233,6 +228,43 @@
     }
   }
 
+  function deriveImageLabel(img: HTMLImageElement): string {
+    const alt = img.getAttribute('alt')?.trim();
+    if (alt) return alt;
+    const title = img.getAttribute('title')?.trim();
+    if (title) return title;
+    const rawSrc = img.currentSrc || img.getAttribute('src') || '';
+    if (!rawSrc || rawSrc.startsWith('data:')) return 'image';
+    try {
+      const url = new URL(rawSrc, 'http://downright.local');
+      let name = '';
+      if (url.pathname === '/__downright_asset__') {
+        const relPath = url.searchParams.get('path') || '';
+        name = relPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || '';
+      } else {
+        name = url.pathname.split('/').filter(Boolean).pop() || '';
+      }
+      return decodeURIComponent(name) || 'image';
+    } catch {
+      return 'image';
+    }
+  }
+
+  function decoratePreviewImages(): void {
+    if (!proseEl) return;
+    for (const img of Array.from(proseEl.querySelectorAll<HTMLImageElement>('img'))) {
+      if (img.closest('a')) continue;
+      if (!(img.getAttribute('src') || '').trim()) continue;
+      img.setAttribute('role', 'button');
+      img.setAttribute('tabindex', '0');
+      img.setAttribute('aria-haspopup', 'dialog');
+      img.dataset.downrightLightbox = 'true';
+      if (!img.getAttribute('aria-label')?.trim()) {
+        img.setAttribute('aria-label', `Open image preview: ${deriveImageLabel(img)}`);
+      }
+    }
+  }
+
   function refreshDomCaches(): void {
     if (!proseEl) {
       cachedHeadings = [];
@@ -251,7 +283,8 @@
         : Array.from(proseEl.querySelectorAll<HTMLElement>('[data-line-start]:not(.dr-chunk)'));
     cachedAnchors = rawAnchors.map((el) => ({
       el,
-      line: Number(el.dataset.lineStart) || 1
+      line: Number(el.dataset.lineStart) || 1,
+      endLine: el.dataset.lineEnd ? Number(el.dataset.lineEnd) : undefined
     }));
   }
 
@@ -365,7 +398,11 @@
     const needsCacheRefresh = applyDomPatches(result, isTabSwitch);
     if (needsCacheRefresh) {
       refreshDomCaches();
+      if (!isTabSwitch && result.incremental && result.lineShiftDelta) {
+        applyAnchorShift(result);
+      }
     }
+    decoratePreviewImages();
     if (isTabSwitch && paneEl) {
       paneEl.scrollTop = 0;
     }
@@ -420,6 +457,34 @@
     });
   }
 
+  function openLightboxForImage(img: HTMLImageElement): boolean {
+    if (!proseEl || !proseEl.contains(img) || img.closest('a')) {
+      return false;
+    }
+    const clickedSrc = img.currentSrc || img.getAttribute('src') || '';
+    if (!clickedSrc || (img.complete && img.naturalWidth === 0)) {
+      return false;
+    }
+    const allImgs = Array.from(proseEl.querySelectorAll<HTMLImageElement>('img')).filter((el) => {
+      if (el.closest('a')) return false;
+      const s = el.currentSrc || el.getAttribute('src') || '';
+      if (!s) return false;
+      if (el.complete && el.naturalWidth === 0) return false;
+      return true;
+    });
+    const clickedIdx = allImgs.indexOf(img);
+    if (clickedIdx === -1) return false;
+    const gallery: LightboxImage[] = allImgs.map((el) => ({
+      src: el.currentSrc || el.getAttribute('src') || '',
+      alt: el.getAttribute('alt') || '',
+      title: el.getAttribute('title') || '',
+      naturalWidth: el.naturalWidth || 0,
+      naturalHeight: el.naturalHeight || 0
+    }));
+    onOpenImage?.(gallery, clickedIdx);
+    return true;
+  }
+
   function handleClick(ev: MouseEvent): void {
     const target = ev.target as HTMLElement | null;
     const link = target?.closest('a');
@@ -443,29 +508,19 @@
     }
 
     const img = target?.closest('img');
-    if (img && proseEl?.contains(img)) {
-      const clickedSrc = img.currentSrc || img.getAttribute('src') || '';
-      if (!clickedSrc || (img.complete && img.naturalWidth === 0)) {
-        return;
-      }
-      const allImgs = Array.from(proseEl.querySelectorAll<HTMLImageElement>('img')).filter((el) => {
-        if (el.closest('a')) return false;
-        const s = el.currentSrc || el.getAttribute('src') || '';
-        if (!s) return false;
-        if (el.complete && el.naturalWidth === 0) return false;
-        return true;
-      });
-      const clickedIdx = allImgs.indexOf(img);
-      if (clickedIdx === -1) return;
-      const gallery: LightboxImage[] = allImgs.map((el) => ({
-        src: el.currentSrc || el.getAttribute('src') || '',
-        alt: el.getAttribute('alt') || '',
-        title: el.getAttribute('title') || '',
-        naturalWidth: el.naturalWidth || 0,
-        naturalHeight: el.naturalHeight || 0
-      }));
+    if (img && proseEl?.contains(img) && openLightboxForImage(img)) {
       ev.preventDefault();
-      onOpenImage?.(gallery, clickedIdx);
+    }
+  }
+
+  function handlePreviewKeydown(ev: KeyboardEvent): void {
+    if (ev.defaultPrevented || ev.repeat || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if (ev.key !== 'Enter' && ev.key !== ' ' && ev.key !== 'Spacebar') return;
+    const target = ev.target;
+    if (!(target instanceof HTMLImageElement)) return;
+    if (target.dataset.downrightLightbox !== 'true') return;
+    if (openLightboxForImage(target)) {
+      ev.preventDefault();
     }
   }
 
@@ -576,6 +631,7 @@
   onpointerdown={handlePointerDown}
   onscroll={handleScroll}
   onclick={handleClick}
+  onkeydown={handlePreviewKeydown}
 >
   <article bind:this={proseEl} class="dr-prose" id="preview-prose"></article>
 </section>

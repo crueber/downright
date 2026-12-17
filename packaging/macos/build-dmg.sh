@@ -57,16 +57,21 @@ fi
 mkdir -p "$(dirname "$OUT_DMG")"
 if command -v hdiutil >/dev/null 2>&1 && [ "$(uname -s)" = "Darwin" ]; then
   hdiutil create -volname "Downright" -srcfolder "$WORK_DIR/staging" -ov -format UDZO "$OUT_DMG" >/dev/null
-elif command -v genisoimage >/dev/null 2>&1; then
+elif command -v genisoimage >/dev/null 2>&1 && command -v dmg >/dev/null 2>&1; then
   RAW_ISO="$WORK_DIR/downright.iso"
   genisoimage -V "Downright" -D -R -apple -no-pad -o "$RAW_ISO" "$WORK_DIR/staging" >/dev/null 2>&1
-  if command -v dmg >/dev/null 2>&1; then
-    dmg dmg "$RAW_ISO" "$OUT_DMG"
-  else
-    mv "$RAW_ISO" "$OUT_DMG"
-  fi
+  dmg dmg "$RAW_ISO" "$OUT_DMG"
 else
-  echo "ERROR: neither hdiutil nor genisoimage is available to package .dmg" >&2
+  echo "ERROR: packaging .dmg on Linux requires hdiutil (macOS) or both genisoimage and dmg (libdmg-hfsplus)" >&2
+  exit 1
+fi
+
+if [ ! -s "$OUT_DMG" ]; then
+  echo "ERROR: .dmg output is missing or empty: $OUT_DMG" >&2
+  exit 1
+fi
+if [ "$(LC_ALL=C tail -c 512 "$OUT_DMG" 2>/dev/null | LC_ALL=C head -c 4 || true)" != "koly" ]; then
+  echo "ERROR: $OUT_DMG is not a valid UDIF .dmg (missing koly trailer at EOF-512)" >&2
   exit 1
 fi
 

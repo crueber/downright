@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { focusAdjacentFrom, focusElementById } from '../lib/focusTrap';
   import type { TabDocument } from '../lib/types';
 
   interface Props {
@@ -16,6 +17,8 @@
   let popoverEl: HTMLDivElement | undefined = $state();
   let filterEl: HTMLInputElement | undefined = $state();
   let query = $state('');
+
+  const TRIGGER_ID = 'btn-open-tabs';
 
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
   const shortcutHint = isMac ? '⌘⇧[ / ]' : 'Ctrl+Tab';
@@ -48,19 +51,20 @@
     query = '';
 
     void tick().then(() => {
+      if (!open) return;
       if (showFilter && filterEl) {
-        filterEl.focus();
+        filterEl.focus({ preventScroll: true });
       } else {
         const activeBtn = popoverEl?.querySelector<HTMLButtonElement>('.open-tab-select-btn.is-active');
         const firstBtn = popoverEl?.querySelector<HTMLButtonElement>('.open-tab-select-btn');
-        (activeBtn ?? firstBtn)?.focus();
+        (activeBtn ?? firstBtn ?? popoverEl)?.focus({ preventScroll: true });
       }
     });
 
     const handleDocClick = (ev: MouseEvent) => {
       const target = ev.target as Node | null;
       if (popoverEl && target && !popoverEl.contains(target)) {
-        const trigger = document.getElementById('btn-open-tabs');
+        const trigger = document.getElementById(TRIGGER_ID);
         if (trigger && (target === trigger || trigger.contains(target))) return;
         onClose();
       }
@@ -69,41 +73,83 @@
     return () => document.removeEventListener('click', handleDocClick);
   });
 
+  function getMenuItems(): HTMLButtonElement[] {
+    if (!popoverEl) return [];
+    return Array.from(popoverEl.querySelectorAll<HTMLButtonElement>('button:not([disabled])'));
+  }
+
   function handleKeydown(ev: KeyboardEvent): void {
+    const active = document.activeElement;
     if (ev.key === 'Escape') {
+      ev.preventDefault();
       ev.stopPropagation();
       onClose();
+      focusElementById(TRIGGER_ID);
       return;
     }
 
-    if (ev.key === 'Enter' && document.activeElement === filterEl && filteredTabs.length > 0) {
+    if (ev.key === 'Enter' && active === filterEl && filteredTabs.length > 0) {
       ev.preventDefault();
       onSelectTab(filteredTabs[0].tab.id);
       onClose();
+      focusElementById(TRIGGER_ID);
       return;
     }
 
-    if (!popoverEl || (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp')) return;
-    const items = Array.from(popoverEl.querySelectorAll<HTMLButtonElement>('.open-tab-select-btn'));
-    if (items.length === 0) return;
-
-    ev.preventDefault();
-    const curIdx = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (document.activeElement === filterEl) {
-      if (ev.key === 'ArrowDown') {
-        items[0]?.focus();
-      } else {
-        items[items.length - 1]?.focus();
+    const items = getMenuItems();
+    if (ev.key === 'Tab') {
+      if (active === filterEl && !ev.shiftKey) {
+        if (items.length === 0) ev.preventDefault();
+        return;
+      }
+      if (ev.shiftKey && showFilter && items.length > 0 && active === items[0]) return;
+      const trigger = document.getElementById(TRIGGER_ID);
+      if (trigger instanceof HTMLElement) {
+        ev.preventDefault();
+        onClose();
+        void tick().then(() => {
+          if (document.body.contains(trigger)) {
+            focusAdjacentFrom(trigger, ev.shiftKey);
+          }
+        });
       }
       return;
     }
-    if (ev.key === 'ArrowUp' && curIdx === 0 && showFilter && filterEl) {
-      filterEl.focus();
+
+    if (items.length === 0) return;
+    let nextIdx = -1;
+    if (active === filterEl) {
+      if (ev.key === 'ArrowDown') nextIdx = 0;
+      else if (ev.key === 'ArrowUp') nextIdx = items.length - 1;
+    } else {
+      const curIdx = items.indexOf(active as HTMLButtonElement);
+      if (ev.key === 'ArrowDown') nextIdx = curIdx === -1 ? 0 : (curIdx + 1) % items.length;
+      else if (ev.key === 'ArrowUp') {
+        if (curIdx === 0 && showFilter && filterEl) {
+          ev.preventDefault();
+          filterEl.focus({ preventScroll: true });
+          return;
+        }
+        nextIdx = curIdx === -1 ? items.length - 1 : (curIdx - 1 + items.length) % items.length;
+      } else if (ev.key === 'Home') nextIdx = 0;
+      else if (ev.key === 'End') nextIdx = items.length - 1;
+    }
+    if (nextIdx === -1) return;
+    ev.preventDefault();
+    items[nextIdx]?.focus({ preventScroll: true });
+  }
+
+  async function handleRowClose(rowIdx: number, tabId: string): Promise<void> {
+    onCloseTab(tabId);
+    await tick();
+    if (!open || !popoverEl) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) {
       return;
     }
-    const delta = ev.key === 'ArrowDown' ? 1 : -1;
-    const nextIdx = curIdx === -1 ? 0 : (curIdx + delta + items.length) % items.length;
-    items[nextIdx]?.focus();
+    const buttons = popoverEl.querySelectorAll<HTMLButtonElement>('.open-tab-select-btn');
+    const nextBtn = buttons[Math.min(rowIdx, Math.max(0, buttons.length - 1))] ?? filterEl ?? popoverEl;
+    nextBtn?.focus({ preventScroll: true });
   }
 </script>
 
@@ -141,11 +187,11 @@
       No open tabs match “{query.trim()}”.
     </div>
   {:else}
-    <ul class="recent-list">
-      {#each filteredTabs as { tab, tabNumber } (tab.id)}
+    <ul class="recent-list" role="presentation">
+      {#each filteredTabs as { tab, tabNumber }, rowIdx (tab.id)}
         {@const isActive = tab.id === activeTabId}
         {@const parentDir = formatParentDir(tab.path)}
-        <li class="recent-row open-tab-row" class:is-active={isActive}>
+        <li class="recent-row open-tab-row" class:is-active={isActive} role="none">
           <button
             type="button"
             class="recent-open-btn open-tab-select-btn"
@@ -155,6 +201,7 @@
             onclick={() => {
               onSelectTab(tab.id);
               onClose();
+              focusElementById(TRIGGER_ID);
             }}
           >
             <span class="recent-index" aria-hidden="true">{tabNumber}</span>
@@ -182,9 +229,10 @@
               class="recent-remove-btn open-tab-close-btn"
               aria-label={`Close ${tab.title}`}
               title={`Close ${tab.title}`}
+              role="menuitem"
               onclick={(ev) => {
                 ev.stopPropagation();
-                onCloseTab(tab.id);
+                void handleRowClose(rowIdx, tab.id);
               }}
             >
               &times;

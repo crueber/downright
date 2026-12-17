@@ -30,7 +30,17 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const chunkBlockCount = 30
+const (
+	chunkBlockCount = 30
+	// MaxRenderInputBytes defensively caps Render input at 16 MiB (matching
+	// doc.MaxDocumentBytes); larger inputs are truncated to their valid UTF-8 prefix.
+	MaxRenderInputBytes = 16 << 20
+	// maxFrontmatterBytes caps YAML frontmatter parsing to 64 KiB; larger blocks
+	// are treated as plain content rather than parsed.
+	maxFrontmatterBytes   = 64 << 10
+	maxFrontmatterEntries = 256
+	maxFrontmatterDepth   = 16
+)
 
 var calloutIcons = map[string]string{
 	"note":      `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>`,
@@ -55,6 +65,9 @@ var sharedParser = goldmark.New(
 // table of contents items, and security/extension statistics.
 func Render(content string, opts Options) RenderResult {
 	startTime := time.Now()
+	if len(content) > MaxRenderInputBytes {
+		content = strings.ToValidUTF8(content[:MaxRenderInputBytes], "")
+	}
 	if opts.RawHTML != "sanitized" {
 		opts.RawHTML = "escaped"
 	}
@@ -401,6 +414,9 @@ func extractFrontmatter(normalized string, lineStarts []int) ([]fmEntry, int, in
 	}
 
 	yamlText := normalized[lineStarts[1]:lineStarts[closeLineIdx]]
+	if len(yamlText) > maxFrontmatterBytes {
+		return nil, 0, 0
+	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(yamlText), &doc); err != nil {
 		return nil, 0, 0
@@ -410,6 +426,9 @@ func extractFrontmatter(normalized string, lineStarts []int) ([]fmEntry, int, in
 	}
 
 	mapping := doc.Content[0]
+	if len(mapping.Content)/2 > maxFrontmatterEntries {
+		return nil, 0, 0
+	}
 	entries := make([]fmEntry, 0, len(mapping.Content)/2)
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		kNode := mapping.Content[i]
@@ -431,19 +450,26 @@ func extractFrontmatter(normalized string, lineStarts []int) ([]fmEntry, int, in
 }
 
 func formatYAMLValue(n *yaml.Node) string {
+	return formatYAMLValueDepth(n, 0)
+}
+
+func formatYAMLValueDepth(n *yaml.Node, depth int) string {
+	if depth > maxFrontmatterDepth {
+		return ""
+	}
 	switch n.Kind {
 	case yaml.ScalarNode:
 		return n.Value
 	case yaml.SequenceNode:
 		parts := make([]string, 0, len(n.Content))
 		for _, item := range n.Content {
-			parts = append(parts, formatYAMLValue(item))
+			parts = append(parts, formatYAMLValueDepth(item, depth+1))
 		}
 		return strings.Join(parts, ", ")
 	case yaml.MappingNode:
 		parts := make([]string, 0, len(n.Content)/2)
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			parts = append(parts, n.Content[i].Value+": "+formatYAMLValue(n.Content[i+1]))
+			parts = append(parts, n.Content[i].Value+": "+formatYAMLValueDepth(n.Content[i+1], depth+1))
 		}
 		return strings.Join(parts, "; ")
 	default:
@@ -966,7 +992,12 @@ func (r *drNodeRenderer) renderImage(w util.BufWriter, source []byte, node ast.N
 
 	finalSrc := cleaned
 	if !strings.HasPrefix(strings.ToLower(cleaned), "data:") {
-		finalSrc = rewriteLocalAssetURL(r.opts.DocID, cleaned)
+		rewritten, ok := rewriteLocalImageAssetURL(r.opts.DocID, cleaned)
+		if !ok {
+			r.writeBlockedPlaceholder(w, rawSrc)
+			return ast.WalkSkipChildren, nil
+		}
+		finalSrc = rewritten
 	}
 	_, _ = w.WriteString(`<img class="dr-local-img" src="`)
 	_, _ = w.WriteString(html.EscapeString(finalSrc))

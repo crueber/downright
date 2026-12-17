@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -24,13 +25,14 @@ import (
 
 // TabDocument mirrors frontend/src/lib/types.ts TabDocument.
 type TabDocument struct {
-	ID         string                 `json:"id"`
-	Title      string                 `json:"title"`
-	Path       string                 `json:"path"`
-	Kind       doc.DocumentKind       `json:"kind"`
-	Dirty      bool                   `json:"dirty"`
-	Content    string                 `json:"content"`
-	LastRender *markdown.RenderResult `json:"lastRender,omitempty"`
+	ID               string                 `json:"id"`
+	Title            string                 `json:"title"`
+	Path             string                 `json:"path"`
+	Kind             doc.DocumentKind       `json:"kind"`
+	Dirty            bool                   `json:"dirty"`
+	Content          string                 `json:"content"`
+	ExternalModified bool                   `json:"externalModified,omitempty"`
+	LastRender       *markdown.RenderResult `json:"lastRender,omitempty"`
 }
 
 // DropNoticePayload mirrors frontend/src/lib/types.ts DropNotice.
@@ -48,8 +50,8 @@ type UIRenderResult struct {
 	Patches        []markdown.BlockPatch `json:"patches"`
 	Incremental    bool                  `json:"incremental,omitempty"`
 	FullReplace    bool                  `json:"fullReplace,omitempty"`
-	LineShiftAfter int                   `json:"lineShiftAfter,omitempty"`
-	LineShiftDelta int                   `json:"lineShiftDelta,omitempty"`
+	LineShiftAfter int                   `json:"lineShiftAfter"`
+	LineShiftDelta int                   `json:"lineShiftDelta"`
 	TOC            []markdown.TOCItem    `json:"toc"`
 	Stats          markdown.Stats        `json:"stats"`
 	ParseMs        float64               `json:"parseMs"`
@@ -89,14 +91,17 @@ type CloseConfirmRequest struct {
 
 // InitialState mirrors frontend/src/lib/types.ts BootstrapState.
 type InitialState struct {
-	Tabs        []TabDocument       `json:"tabs"`
-	ActiveTab   string              `json:"activeTabId,omitempty"`
-	Folder      *ops.FolderTree     `json:"folder,omitempty"`
-	Config      config.Config       `json:"config"`
-	RecentFiles []config.RecentFile `json:"recentFiles"`
-	Themes      []theme.Theme       `json:"themes"`
-	FileAssoc   assoc.Status        `json:"fileAssoc"`
-	AppVersion  string              `json:"appVersion"`
+	Tabs             []TabDocument       `json:"tabs"`
+	ActiveTab        string              `json:"activeTabId,omitempty"`
+	Folder           *ops.FolderTree     `json:"folder,omitempty"`
+	Config           config.Config       `json:"config"`
+	RecentFiles      []config.RecentFile `json:"recentFiles"`
+	Themes           []theme.Theme       `json:"themes"`
+	FileAssoc        assoc.Status        `json:"fileAssoc"`
+	AppVersion       string              `json:"appVersion"`
+	StartupNotice    string              `json:"startupNotice,omitempty"`
+	RecoveredCount   int                 `json:"recoveredCount,omitempty"`
+	RecoveryWarnings []string            `json:"recoveryWarnings,omitempty"`
 }
 
 type lifecycleCallbacks struct {
@@ -108,10 +113,14 @@ type lifecycleCallbacks struct {
 
 // AppService exposes Downright's operation layer to the Wails v3 frontend.
 type AppService struct {
-	svc               *ops.Service
-	app               *application.App
-	callbacks         lifecycleCallbacks
-	skipDefaultRecent atomic.Bool
+	svc                 *ops.Service
+	app                 *application.App
+	callbacks           lifecycleCallbacks
+	skipDefaultRecent   atomic.Bool
+	noticeMu            sync.Mutex
+	startupNotice       string
+	recoveryNoticeShown bool
+	preferredActiveID   string
 }
 
 // NewAppService constructs an AppService backed by svc.
@@ -123,6 +132,20 @@ func NewAppService(svc *ops.Service) *AppService {
 // of opening the most recently opened Markdown file when no documents are currently open.
 func (s *AppService) SetSkipDefaultRecent(skip bool) {
 	s.skipDefaultRecent.Store(skip)
+}
+
+// SetStartupNotice records a visible notice about failed startup open operations.
+func (s *AppService) SetStartupNotice(message string) {
+	s.noticeMu.Lock()
+	s.startupNotice = strings.TrimSpace(message)
+	s.noticeMu.Unlock()
+}
+
+// SetPreferredActiveTab sets the initial active tab ID preferred when multiple tabs exist at startup.
+func (s *AppService) SetPreferredActiveTab(id string) {
+	s.noticeMu.Lock()
+	s.preferredActiveID = strings.TrimSpace(id)
+	s.noticeMu.Unlock()
 }
 
 func (s *AppService) bindApp(app *application.App, callbacks lifecycleCallbacks) {
@@ -137,13 +160,14 @@ func (s *AppService) toTab(d *doc.Document, render markdown.RenderResult) TabDoc
 		kind = doc.KindMarkdown
 	}
 	return TabDocument{
-		ID:         d.ID,
-		Title:      d.Title,
-		Path:       d.Path,
-		Kind:       kind,
-		Dirty:      d.Dirty,
-		Content:    d.Content,
-		LastRender: &r,
+		ID:               d.ID,
+		Title:            d.Title,
+		Path:             d.Path,
+		Kind:             kind,
+		Dirty:            d.Dirty,
+		Content:          d.Content,
+		ExternalModified: d.ExternalModified,
+		LastRender:       &r,
 	}
 }
 
@@ -177,77 +201,86 @@ func (s *AppService) GetInitialState() InitialState {
 			}
 		}
 	}
-	activeID := ""
-	if len(tabs) > 0 {
-		activeID = tabs[0].ID
+	s.noticeMu.Lock()
+	preferredID := s.preferredActiveID
+	notice := s.startupNotice
+	s.startupNotice = ""
+	showRecovery := !s.recoveryNoticeShown && (boot.RecoveredCount > 0 || len(boot.RecoveryWarnings) > 0)
+	if showRecovery {
+		s.recoveryNoticeShown = true
+	}
+	s.noticeMu.Unlock()
+
+	activeID := pickInitialActiveTab(tabs, preferredID, activeFolder, boot.RecoveredCount, s.skipDefaultRecent.Load())
+
+	var recoveryParts []string
+	if showRecovery && boot.RecoveredCount > 0 {
+		recoveryParts = append(recoveryParts, fmt.Sprintf("Recovered %d unsaved document(s) from crash recovery.", boot.RecoveredCount))
+	}
+	if showRecovery && len(boot.RecoveryWarnings) > 0 {
+		recoveryParts = append(recoveryParts, "Recovery warnings: "+strings.Join(boot.RecoveryWarnings, "; "))
+	}
+	if len(recoveryParts) > 0 {
+		if notice != "" {
+			recoveryParts = append(recoveryParts, notice)
+		}
+		notice = strings.Join(recoveryParts, " ")
+	}
+	var recoveryWarnings []string
+	if showRecovery {
+		recoveryWarnings = boot.RecoveryWarnings
 	}
 	return InitialState{
-		Tabs:        tabs,
-		ActiveTab:   activeID,
-		Folder:      activeFolder,
-		Config:      boot.Config,
-		RecentFiles: boot.RecentFiles,
-		Themes:      boot.Themes,
-		FileAssoc:   boot.Assoc,
-		AppVersion:  boot.Version,
+		Tabs:             tabs,
+		ActiveTab:        activeID,
+		Folder:           activeFolder,
+		Config:           boot.Config,
+		RecentFiles:      boot.RecentFiles,
+		Themes:           boot.Themes,
+		FileAssoc:        boot.Assoc,
+		AppVersion:       boot.Version,
+		StartupNotice:    notice,
+		RecoveredCount:   boot.RecoveredCount,
+		RecoveryWarnings: recoveryWarnings,
 	}
 }
 
-// RenderDocument updates document content and emits incremental block patches or a full render.
-func (s *AppService) RenderDocument(id, content string, settings config.Config, forceFull bool) (UIRenderResult, error) {
-	if forceFull {
-		if _, err := s.svc.UpdateDocument(id, content); err != nil {
-			res := markdown.Render(content, markdown.Options{
-				DocID:        id,
-				Frontmatter:  settings.Frontmatter,
-				Callouts:     settings.Callouts,
-				Math:         settings.Math,
-				Mermaid:      settings.Mermaid,
-				RawHTML:      settings.RawHTML,
-				RemoteImages: settings.RemoteImages,
-			})
-			return UIRenderResult{
-				HTML:        res.HTML,
-				Chunks:      res.Chunks,
-				Blocks:      res.Blocks,
-				FullReplace: true,
-				TOC:         res.TOC,
-				Stats:       res.Stats,
-				ParseMs:     res.ParseMs,
-			}, nil
-		}
-		res := markdown.Render(content, markdown.Options{
-			DocID:        id,
-			Frontmatter:  settings.Frontmatter,
-			Callouts:     settings.Callouts,
-			Math:         settings.Math,
-			Mermaid:      settings.Mermaid,
-			RawHTML:      settings.RawHTML,
-			RemoteImages: settings.RemoteImages,
-		})
-		return UIRenderResult{
-			HTML:        res.HTML,
-			Chunks:      res.Chunks,
-			Blocks:      res.Blocks,
-			FullReplace: true,
-			TOC:         res.TOC,
-			Stats:       res.Stats,
-			ParseMs:     res.ParseMs,
-		}, nil
+func pickInitialActiveTab(tabs []TabDocument, preferredID string, activeFolder *ops.FolderTree, recoveredCount int, skipRecent bool) string {
+	if len(tabs) == 0 {
+		return ""
 	}
+	if preferredID != "" {
+		for _, t := range tabs {
+			if t.ID == preferredID {
+				return t.ID
+			}
+		}
+	}
+	if activeFolder != nil && activeFolder.RootPath != "" {
+		for _, t := range tabs {
+			if t.Path == "" {
+				continue
+			}
+			rel, err := filepath.Rel(activeFolder.RootPath, t.Path)
+			if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+				return t.ID
+			}
+		}
+	}
+	if recoveredCount > 0 && len(tabs) > recoveredCount && skipRecent {
+		return tabs[recoveredCount].ID
+	}
+	return tabs[0].ID
+}
 
+// RenderDocument updates document content using server-owned validated render
+// options and returns either incremental block patches or the full render from
+// that single render pass. The frontend-supplied settings snapshot is ignored
+// so persisted server configuration remains authoritative.
+func (s *AppService) RenderDocument(id, content string, _ config.Config, forceFull bool) (UIRenderResult, error) {
 	upd, err := s.svc.UpdateDocument(id, content)
 	if err != nil {
-		res := s.svc.RenderMarkdown(id, content)
-		return UIRenderResult{
-			HTML:        res.HTML,
-			Chunks:      res.Chunks,
-			Blocks:      res.Blocks,
-			FullReplace: true,
-			TOC:         res.TOC,
-			Stats:       res.Stats,
-			ParseMs:     res.ParseMs,
-		}, nil
+		return UIRenderResult{}, err
 	}
 	if upd.Document != nil && upd.Document.Kind == doc.KindPlainText {
 		return UIRenderResult{
@@ -256,7 +289,7 @@ func (s *AppService) RenderDocument(id, content string, settings config.Config, 
 			ParseMs: upd.Render.ParseMs,
 		}, nil
 	}
-	if upd.HadPrevBlocks && len(upd.Patches) <= 64 {
+	if !forceFull && upd.HadPrevBlocks && len(upd.Patches) <= 64 {
 		patches := upd.Patches
 		if patches == nil {
 			patches = []markdown.BlockPatch{}
@@ -271,15 +304,19 @@ func (s *AppService) RenderDocument(id, content string, settings config.Config, 
 			ParseMs:        upd.Render.ParseMs,
 		}, nil
 	}
+	return fullUIRenderResult(upd.Render), nil
+}
+
+func fullUIRenderResult(render markdown.RenderResult) UIRenderResult {
 	return UIRenderResult{
-		HTML:        upd.Render.HTML,
-		Chunks:      upd.Render.Chunks,
-		Blocks:      upd.Render.Blocks,
+		HTML:        render.HTML,
+		Chunks:      render.Chunks,
+		Blocks:      render.Blocks,
 		FullReplace: true,
-		TOC:         upd.Render.TOC,
-		Stats:       upd.Render.Stats,
-		ParseMs:     upd.Render.ParseMs,
-	}, nil
+		TOC:         render.TOC,
+		Stats:       render.Stats,
+		ParseMs:     render.ParseMs,
+	}
 }
 
 // SearchDocument searches an open document (or raw content fallback) cleanly.
@@ -639,14 +676,13 @@ func (s *AppService) ReloadDocument(id string) (*TabDocument, error) {
 
 // UpdateConfig merges partial JSON settings onto the active config and persists atomically.
 func (s *AppService) UpdateConfig(partial json.RawMessage) (config.Config, error) {
-	cur := s.svc.GetConfig()
-	prevTheme := cur.Theme
-	if len(partial) > 0 {
-		if err := json.Unmarshal(partial, &cur); err != nil {
-			return config.Config{}, err
+	prevTheme := s.svc.GetConfig().Theme
+	updated, err := s.svc.UpdateConfigFunc(func(cur *config.Config) error {
+		if len(partial) > 0 {
+			return json.Unmarshal(partial, cur)
 		}
-	}
-	updated, err := s.svc.UpdateConfig(cur)
+		return nil
+	})
 	if err != nil {
 		return config.Config{}, err
 	}
@@ -705,24 +741,14 @@ func (s *AppService) ExportHTML(id, content string, settings config.Config) (str
 	var htmlOut string
 	var err error
 	if matchedDiskDoc {
-		htmlOut, err = s.svc.ExportHTML(id)
+		htmlOut, err = s.svc.ExportHTMLWithConfig(id, settings)
 	}
 	if !matchedDiskDoc || err != nil {
 		exportTitle := strings.TrimSpace(docTitle)
 		if exportTitle == "" {
 			exportTitle = "Downright Export"
 		}
-		res := markdown.Render(content, markdown.Options{
-			DocID:        id,
-			Frontmatter:  settings.Frontmatter,
-			Callouts:     settings.Callouts,
-			Math:         settings.Math,
-			Mermaid:      settings.Mermaid,
-			RawHTML:      settings.RawHTML,
-			RemoteImages: settings.RemoteImages,
-		})
-		t, _ := s.svc.GetTheme(settings.Theme)
-		htmlOut = markdown.ExportHTML(exportTitle, res, t.Tokens, settings.ProseFont, settings.ViewerWidth, settings.ViewerMaxWidth)
+		htmlOut = s.svc.ExportContentHTML(exportTitle, id, content, settings)
 	}
 
 	if s.app == nil {
@@ -744,7 +770,7 @@ func (s *AppService) ExportHTML(id, content string, settings config.Config) (str
 	if err != nil || dest == "" {
 		return "", err
 	}
-	if err := writeAtomicFile(dest, []byte(htmlOut)); err != nil {
+	if err := s.svc.WriteAtomicFile(dest, []byte(htmlOut)); err != nil {
 		return "", err
 	}
 	return dest, nil
@@ -769,13 +795,15 @@ func (s *AppService) InstallUpdate() error {
 	return s.svc.ApplyUpdate(ctx, nil)
 }
 
-// OpenExternalURL validates URL scheme and opens it in the user's default browser.
+// OpenExternalURL validates and normalizes the URL scheme, then opens it in the
+// user's default browser (or mail client for safe mailto: links).
 func (s *AppService) OpenExternalURL(rawURL string) error {
-	if err := s.svc.ValidateExternalURL(rawURL); err != nil {
+	normalized, err := s.svc.NormalizeExternalURL(rawURL)
+	if err != nil {
 		return err
 	}
 	if s.app != nil {
-		return s.app.Browser.OpenURL(rawURL)
+		return s.app.Browser.OpenURL(normalized)
 	}
 	return nil
 }
@@ -785,41 +813,6 @@ func (s *AppService) NewWindow() {
 	if s.callbacks.openWindow != nil {
 		s.callbacks.openWindow()
 	}
-}
-
-func writeAtomicFile(dest string, data []byte) error {
-	dir := filepath.Dir(dest)
-	tmp, err := os.CreateTemp(dir, ".downright-export-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() { _ = os.Remove(tmpPath) }
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return err
-	}
-	if err := tmp.Chmod(0o644); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := os.Rename(tmpPath, dest); err != nil {
-		cleanup()
-		return err
-	}
-	return nil
 }
 
 const welcomeMarkdown = `---
