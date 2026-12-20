@@ -410,8 +410,7 @@ func RunGUI(svc *ops.Service, opts LaunchOptions) error {
 	app.Menu.Set(mainMenu)
 
 	svc.SetOnRecentChanged(func(files []config.RecentFile) {
-		populateRecentMenu(recentMenu, files, openRecentFromMenu, clearRecentFromMenu)
-		mainMenu.Update()
+		refreshRecentMenu(recentMenu, mainMenu, files, openRecentFromMenu, clearRecentFromMenu, application.InvokeSync)
 		app.Event.Emit("downright:recent-files", files)
 	})
 
@@ -678,6 +677,19 @@ func formatRecentMenuLabels(files []config.RecentFile) []string {
 		labels[i] = title
 	}
 	return labels
+}
+
+func refreshRecentMenu(recentMenu, mainMenu *application.Menu, files []config.RecentFile, onOpen func(path string), onClear func(), dispatch func(func())) {
+	if recentMenu == nil || mainMenu == nil {
+		return
+	}
+	if dispatch == nil {
+		dispatch = func(fn func()) { fn() }
+	}
+	dispatch(func() {
+		populateRecentMenu(recentMenu, files, onOpen, onClear)
+		mainMenu.Update()
+	})
 }
 
 func populateRecentMenu(recentMenu *application.Menu, files []config.RecentFile, onOpen func(path string), onClear func()) {

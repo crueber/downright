@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-20
+
+### Fixed
+- **Linux desktop crash on recent-menu updates:** Dispatched `Open Recent` menu rebuilds and `mainMenu.Update()` onto the GTK main thread with `application.InvokeSync` in `internal/ui`, preventing `SIGSEGV` crashes in Wails v3 `menuBarNew` when opening files, launching a second instance, or changing recent history from background event handlers.
+
 ## [0.3.3] - 2026-12-17
 
 ### Fixed

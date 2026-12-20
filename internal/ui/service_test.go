@@ -333,6 +333,26 @@ func TestFormatRecentMenuLabelsDisambiguatesDuplicates(t *testing.T) {
 	}
 }
 
+func TestRefreshRecentMenuRunsOnMainThread(t *testing.T) {
+	mainMenu := application.NewMenu()
+	recentMenu := mainMenu.AddSubmenu("Open Recent")
+
+	dispatched := 0
+	refreshRecentMenu(recentMenu, mainMenu, []config.RecentFile{
+		{Path: "/work/notes.md", Title: "notes.md"},
+	}, nil, nil, func(fn func()) {
+		dispatched++
+		fn()
+	})
+
+	if dispatched != 1 {
+		t.Fatalf("dispatch calls = %d, want 1", dispatched)
+	}
+	if item := recentMenu.ItemAt(0); item == nil {
+		t.Fatal("expected recent menu item to be populated inside dispatch")
+	}
+}
+
 func TestHandleDroppedFilesAndMessages(t *testing.T) {
 	appSvc, svc, root := newTestAppService(t)
 
