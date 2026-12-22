@@ -14,6 +14,7 @@
   import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
   import { tags } from '@lezer/highlight';
   import { decideEditorFlush } from '../lib/editorScheduling';
+  import { attachAcceleratedWheel, type AcceleratedWheelHandle } from '../lib/scrollAcceleration';
   import type { DocumentKind } from '../lib/types';
 
   interface Props {
@@ -22,6 +23,7 @@
     kind?: DocumentKind;
     lineNumbers: boolean;
     lineWrap: boolean;
+    scrollAcceleration?: boolean;
     flexStyle?: string;
     onChange: (nextContent: string, cursorLine: number) => void;
     onScroll?: (info: {
@@ -39,6 +41,7 @@
     kind = 'markdown',
     lineNumbers,
     lineWrap,
+    scrollAcceleration = true,
     flexStyle = '',
     onChange,
     onScroll
@@ -63,6 +66,7 @@
   let scrollRafId: number | null = null;
   let isPointerInteracting = false;
   let suppressScrollUntilRaf = 0;
+  let wheelHandle: AcceleratedWheelHandle | null = null;
 
   function flushPendingChange(): void {
     if (changeTimer) {
@@ -150,8 +154,14 @@
     });
   }
 
+  $effect(() => {
+    void scrollAcceleration;
+    wheelHandle?.reset();
+  });
+
   function handlePointerDown(): void {
     isPointerInteracting = true;
+    wheelHandle?.reset();
   }
 
   function handleWindowPointerEnd(): void {
@@ -199,11 +209,17 @@
 
     view.scrollDOM.addEventListener('pointerdown', handlePointerDown);
     view.scrollDOM.addEventListener('scroll', handleDomScroll, { passive: true });
+    wheelHandle = attachAcceleratedWheel(view.scrollDOM, {
+      isEnabled: () => scrollAcceleration,
+      isPointerInteracting: () => isPointerInteracting
+    });
     window.addEventListener('pointerup', handleWindowPointerEnd);
     window.addEventListener('pointercancel', handleWindowPointerEnd);
   });
 
   onDestroy(() => {
+    wheelHandle?.destroy();
+    wheelHandle = null;
     clearPendingChange();
     if (scrollRafId !== null) {
       cancelAnimationFrame(scrollRafId);
@@ -221,6 +237,7 @@
   });
 
   export function resetScrollTop(): void {
+    wheelHandle?.reset();
     if (scrollRafId !== null) {
       cancelAnimationFrame(scrollRafId);
       scrollRafId = null;
@@ -245,6 +262,7 @@
     if (!view) return;
 
     if (nextTabId !== currentTabId) {
+      wheelHandle?.reset();
       clearPendingChange();
       if (scrollRafId !== null) {
         cancelAnimationFrame(scrollRafId);
@@ -316,6 +334,7 @@
 
   export function scrollToLine(lineNumber: number, focusCaret = false): void {
     if (!view) return;
+    wheelHandle?.cancelGlide();
     const doc = view.state.doc;
     const clamped = Math.max(1, Math.min(doc.lines, lineNumber));
     const line = doc.line(clamped);
@@ -328,6 +347,7 @@
 
   export function selectRange(from: number, to: number): void {
     if (!view) return;
+    wheelHandle?.cancelGlide();
     const max = view.state.doc.length;
     const safeFrom = Math.max(0, Math.min(max, from));
     const safeTo = Math.max(safeFrom, Math.min(max, to));
@@ -339,6 +359,7 @@
 
   export function scrollToRatio(ratio: number): void {
     if (!view || isPointerInteracting) return;
+    wheelHandle?.cancelGlide();
     const scroller = view.scrollDOM;
     const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
     const clamped = Math.max(0, Math.min(maxScroll, ratio * maxScroll));
@@ -352,6 +373,7 @@
 
   export function scrollToLineTop(lineNumber: number): void {
     if (!view || isPointerInteracting) return;
+    wheelHandle?.cancelGlide();
     const doc = view.state.doc;
     const clamped = Math.max(1, Math.min(doc.lines, Math.floor(lineNumber)));
     const line = doc.line(clamped);

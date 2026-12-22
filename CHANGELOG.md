@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-22
+
+### Added
+- **Progressive mouse and trackpad scroll acceleration:** Added opt-out progressive scroll acceleration (`scrollAcceleration` in `config.toml`, enabled by default and toggleable in **Settings → Editor & Typography**) across `PreviewPane` and `EditorPane`, ramping up rapidly during sustained mouse wheel rolls, brisk trackpad drags, and repeated trackpad swipes while preserving `1x` precision for single notches, slow reading crawls, gentle flick momentum tails, native scrollbar dragging, horizontal scrolling, pinch-to-zoom, and `0 px` `scrollHeight` drift.
+
 ## [0.3.4] - 2026-12-20
 
 ### Fixed

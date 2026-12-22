@@ -414,6 +414,22 @@
 
         <div class="setting-row">
           <div class="setting-info">
+            <span class="setting-name">Progressive Scroll Acceleration</span>
+            <span class="setting-desc">Ramp up mouse and trackpad scroll speed during sustained scrolling</span>
+          </div>
+          <label class="toggle-switch">
+            <input
+              type="checkbox"
+              id="set-scroll-acceleration"
+              checked={settings.scrollAcceleration}
+              onchange={(ev) => onUpdateSetting('scrollAcceleration', (ev.currentTarget as HTMLInputElement).checked)}
+            />
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
             <span class="setting-name">Editor Line Numbers</span>
             <span class="setting-desc">Show monospace line gutter in Split and Write modes</span>
           </div>

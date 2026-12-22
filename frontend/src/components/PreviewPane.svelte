@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { applyAnchorLineShift } from '../lib/anchorShift';
   import { clearDomHighlights, highlightDomMatches } from '../lib/previewEngine';
+  import { attachAcceleratedWheel, type AcceleratedWheelHandle } from '../lib/scrollAcceleration';
   import type { LightboxImage, RenderResult } from '../lib/types';
 
   interface Props {
@@ -11,6 +12,7 @@
     mermaidEnabled: boolean;
     themeVersion: string;
     isDark: boolean;
+    scrollAcceleration?: boolean;
     flexStyle?: string;
     onActiveHeadingChange: (headingId: string) => void;
     onScroll?: (info: { scrollTop: number; maxScroll: number; topLine: number }) => void;
@@ -25,6 +27,7 @@
     mermaidEnabled,
     themeVersion,
     isDark,
+    scrollAcceleration = true,
     flexStyle = '',
     onActiveHeadingChange,
     onScroll,
@@ -45,6 +48,7 @@
   let isPointerInteracting = false;
   let suppressScrollUntilRaf = 0;
   let hydrationSeq = 0;
+  let wheelHandle: AcceleratedWheelHandle | null = null;
 
   function htmlToElement(html: string): Element | null {
     const tpl = document.createElement('template');
@@ -310,6 +314,7 @@
 
   function setProgrammaticScrollTop(nextTop: number): void {
     if (!paneEl || isPointerInteracting) return;
+    wheelHandle?.cancelGlide();
     const maxScroll = Math.max(0, paneEl.scrollHeight - paneEl.clientHeight);
     const clamped = Math.max(0, Math.min(maxScroll, nextTop));
     if (Math.abs(paneEl.scrollTop - clamped) < 0.5) return;
@@ -321,6 +326,7 @@
   }
 
   export function resetScrollTop(): void {
+    wheelHandle?.reset();
     if (scrollRafId !== null) {
       cancelAnimationFrame(scrollRafId);
       scrollRafId = null;
@@ -426,8 +432,14 @@
     }
   });
 
+  $effect(() => {
+    void scrollAcceleration;
+    wheelHandle?.reset();
+  });
+
   function handlePointerDown(): void {
     isPointerInteracting = true;
+    wheelHandle?.reset();
   }
 
   function handleWindowPointerEnd(): void {
@@ -435,11 +447,19 @@
   }
 
   onMount(() => {
+    if (paneEl) {
+      wheelHandle = attachAcceleratedWheel(paneEl, {
+        isEnabled: () => scrollAcceleration,
+        isPointerInteracting: () => isPointerInteracting
+      });
+    }
     window.addEventListener('pointerup', handleWindowPointerEnd);
     window.addEventListener('pointercancel', handleWindowPointerEnd);
   });
 
   onDestroy(() => {
+    wheelHandle?.destroy();
+    wheelHandle = null;
     if (scrollRafId !== null) {
       cancelAnimationFrame(scrollRafId);
       scrollRafId = null;
@@ -525,6 +545,7 @@
   }
 
   export function scrollToHeading(id: string): void {
+    wheelHandle?.cancelGlide();
     const dest = proseEl?.querySelector<HTMLElement>(`#${CSS.escape(id)}`) ?? document.getElementById(id);
     dest?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }

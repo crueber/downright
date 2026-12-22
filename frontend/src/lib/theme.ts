@@ -56,6 +56,7 @@ export const DEFAULT_SETTINGS: MarkdownSettings = {
   editorWidth: 'static',
   editorMaxWidth: 780,
   scrollSync: true,
+  scrollAcceleration: true,
   lineNumbers: true,
   lineWrap: true,
   fontScale: 100,

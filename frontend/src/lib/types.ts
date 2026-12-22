@@ -18,6 +18,7 @@ export interface MarkdownSettings {
   editorWidth: WidthMode;
   editorMaxWidth: number;
   scrollSync: boolean;
+  scrollAcceleration: boolean;
   lineNumbers: boolean;
   lineWrap: boolean;
   fontScale: number;

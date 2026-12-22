@@ -33,7 +33,7 @@ func TestDefault(t *testing.T) {
 	if cfg.RemoteImages {
 		t.Fatalf("RemoteImages should default to false")
 	}
-	if !cfg.ScrollSync || !cfg.LineNumbers || !cfg.LineWrap || !cfg.AutoCheckUpdates {
+	if !cfg.ScrollSync || !cfg.ScrollAcceleration || !cfg.LineNumbers || !cfg.LineWrap || !cfg.AutoCheckUpdates {
 		t.Fatalf("expected editor/update booleans true by default: %+v", cfg)
 	}
 	if cfg.FontScale != 100 {
@@ -149,6 +149,67 @@ func TestAutoCheckUpdatesDefaultAndDisable(t *testing.T) {
 	}
 	if got.AutoCheckUpdates {
 		t.Fatal("disabled AutoCheckUpdates must survive Save/Load round-trip")
+	}
+}
+
+func TestScrollAccelerationDefaultAndDisable(t *testing.T) {
+	if cfg := Default(); !cfg.ScrollAcceleration {
+		t.Fatal("ScrollAcceleration must default to true")
+	}
+
+	dir := t.TempDir()
+	partialPath := filepath.Join(dir, "partial.toml")
+	if err := os.WriteFile(partialPath, []byte("theme = \"sepia\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(partialPath)
+	if err != nil {
+		t.Fatalf("Load(partial) error = %v", err)
+	}
+	if !cfg.ScrollAcceleration {
+		t.Fatal("omitted scrollAcceleration must retain the enabled-by-default true value")
+	}
+
+	disabledPath := filepath.Join(dir, "disabled.toml")
+	if err := os.WriteFile(disabledPath, []byte("scrollAcceleration = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	disabled, err := Load(disabledPath)
+	if err != nil {
+		t.Fatalf("Load(disabled) error = %v", err)
+	}
+	if disabled.ScrollAcceleration {
+		t.Fatal("explicit scrollAcceleration = false must disable scroll acceleration")
+	}
+
+	roundTripPath := filepath.Join(dir, "roundtrip", "config.toml")
+	want := Default()
+	want.ScrollAcceleration = false
+	if err := Save(roundTripPath, want); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+	got, err := Load(roundTripPath)
+	if err != nil {
+		t.Fatalf("Load(roundtrip) error = %v", err)
+	}
+	if got.ScrollAcceleration {
+		t.Fatal("disabled ScrollAcceleration must survive Save/Load round-trip")
+	}
+
+	themeTS, err := os.ReadFile(filepath.Join("..", "..", "frontend", "src", "lib", "theme.ts"))
+	if err != nil {
+		t.Fatalf("read frontend theme.ts: %v", err)
+	}
+	if !strings.Contains(string(themeTS), "scrollAcceleration: true") {
+		t.Fatal("frontend DEFAULT_SETTINGS.scrollAcceleration must match Go default true")
+	}
+
+	settingsSvelte, err := os.ReadFile(filepath.Join("..", "..", "frontend", "src", "components", "SettingsSheet.svelte"))
+	if err != nil {
+		t.Fatalf("read SettingsSheet.svelte: %v", err)
+	}
+	if !strings.Contains(string(settingsSvelte), "id=\"set-scroll-acceleration\"") {
+		t.Fatal("SettingsSheet.svelte missing scroll acceleration toggle id=\"set-scroll-acceleration\"")
 	}
 }
 

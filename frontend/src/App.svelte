@@ -2234,6 +2234,7 @@
           kind={activeTab?.kind ?? 'markdown'}
           lineNumbers={settings.lineNumbers}
           lineWrap={settings.lineWrap}
+          scrollAcceleration={settings.scrollAcceleration}
           flexStyle={editorFlexStyle}
           onChange={handleEditorChange}
           onScroll={handleEditorScroll}
@@ -2261,6 +2262,7 @@
           mermaidEnabled={settings.mermaid}
           {themeVersion}
           {isDark}
+          scrollAcceleration={settings.scrollAcceleration}
           flexStyle={previewFlexStyle}
           onActiveHeadingChange={(id) => (activeHeadingId = id)}
           onScroll={handlePreviewScroll}

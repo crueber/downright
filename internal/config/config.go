@@ -38,49 +38,51 @@ const (
 
 // Config holds persisted Downright application preferences.
 type Config struct {
-	Theme            string `toml:"theme" json:"theme"`                       // default "alabaster"
-	DefaultMode      string `toml:"defaultMode" json:"defaultMode"`           // "viewer"|"split"|"editor"
-	ProseFont        string `toml:"proseFont" json:"proseFont"`               // "serif"|"sans"
-	ViewerWidth      string `toml:"viewerWidth" json:"viewerWidth"`           // "static"|"fluid"
-	ViewerMaxWidth   int    `toml:"viewerMaxWidth" json:"viewerMaxWidth"`     // 540..1060 (default 700)
-	EditorWidth      string `toml:"editorWidth" json:"editorWidth"`           // "static"|"fluid"
-	EditorMaxWidth   int    `toml:"editorMaxWidth" json:"editorMaxWidth"`     // 560..1200 (default 780)
-	Frontmatter      bool   `toml:"frontmatter" json:"frontmatter"`           // true
-	Callouts         bool   `toml:"callouts" json:"callouts"`                 // true
-	Math             bool   `toml:"math" json:"math"`                         // true
-	Mermaid          bool   `toml:"mermaid" json:"mermaid"`                   // true
-	RawHTML          string `toml:"rawHtml" json:"rawHtml"`                   // "escaped"|"sanitized" (default "escaped")
-	RemoteImages     bool   `toml:"remoteImages" json:"remoteImages"`         // false
-	ScrollSync       bool   `toml:"scrollSync" json:"scrollSync"`             // true
-	LineNumbers      bool   `toml:"lineNumbers" json:"lineNumbers"`           // true
-	LineWrap         bool   `toml:"lineWrap" json:"lineWrap"`                 // true
-	FontScale        int    `toml:"fontScale" json:"fontScale"`               // 85..130 (default 100)
-	AutoCheckUpdates bool   `toml:"autoCheckUpdates" json:"autoCheckUpdates"` // true
-	AutoSave         bool   `toml:"autoSave" json:"autoSave"`                 // false (debounced 30s + save on switch)
+	Theme              string `toml:"theme" json:"theme"`                           // default "alabaster"
+	DefaultMode        string `toml:"defaultMode" json:"defaultMode"`               // "viewer"|"split"|"editor"
+	ProseFont          string `toml:"proseFont" json:"proseFont"`                   // "serif"|"sans"
+	ViewerWidth        string `toml:"viewerWidth" json:"viewerWidth"`               // "static"|"fluid"
+	ViewerMaxWidth     int    `toml:"viewerMaxWidth" json:"viewerMaxWidth"`         // 540..1060 (default 700)
+	EditorWidth        string `toml:"editorWidth" json:"editorWidth"`               // "static"|"fluid"
+	EditorMaxWidth     int    `toml:"editorMaxWidth" json:"editorMaxWidth"`         // 560..1200 (default 780)
+	Frontmatter        bool   `toml:"frontmatter" json:"frontmatter"`               // true
+	Callouts           bool   `toml:"callouts" json:"callouts"`                     // true
+	Math               bool   `toml:"math" json:"math"`                             // true
+	Mermaid            bool   `toml:"mermaid" json:"mermaid"`                       // true
+	RawHTML            string `toml:"rawHtml" json:"rawHtml"`                       // "escaped"|"sanitized" (default "escaped")
+	RemoteImages       bool   `toml:"remoteImages" json:"remoteImages"`             // false
+	ScrollSync         bool   `toml:"scrollSync" json:"scrollSync"`                 // true
+	ScrollAcceleration bool   `toml:"scrollAcceleration" json:"scrollAcceleration"` // true
+	LineNumbers        bool   `toml:"lineNumbers" json:"lineNumbers"`               // true
+	LineWrap           bool   `toml:"lineWrap" json:"lineWrap"`                     // true
+	FontScale          int    `toml:"fontScale" json:"fontScale"`                   // 85..130 (default 100)
+	AutoCheckUpdates   bool   `toml:"autoCheckUpdates" json:"autoCheckUpdates"`     // true
+	AutoSave           bool   `toml:"autoSave" json:"autoSave"`                     // false (debounced 30s + save on switch)
 }
 
 // Default returns a Config populated with Downright's safe default values.
 func Default() Config {
 	return Config{
-		Theme:            "alabaster",
-		DefaultMode:      "viewer",
-		ProseFont:        "serif",
-		ViewerWidth:      "static",
-		ViewerMaxWidth:   DefaultViewerMaxWidth,
-		EditorWidth:      "static",
-		EditorMaxWidth:   DefaultEditorMaxWidth,
-		Frontmatter:      true,
-		Callouts:         true,
-		Math:             true,
-		Mermaid:          true,
-		RawHTML:          "escaped",
-		RemoteImages:     false,
-		ScrollSync:       true,
-		LineNumbers:      true,
-		LineWrap:         true,
-		FontScale:        DefaultFontScale,
-		AutoCheckUpdates: true,
-		AutoSave:         false,
+		Theme:              "alabaster",
+		DefaultMode:        "viewer",
+		ProseFont:          "serif",
+		ViewerWidth:        "static",
+		ViewerMaxWidth:     DefaultViewerMaxWidth,
+		EditorWidth:        "static",
+		EditorMaxWidth:     DefaultEditorMaxWidth,
+		Frontmatter:        true,
+		Callouts:           true,
+		Math:               true,
+		Mermaid:            true,
+		RawHTML:            "escaped",
+		RemoteImages:       false,
+		ScrollSync:         true,
+		ScrollAcceleration: true,
+		LineNumbers:        true,
+		LineWrap:           true,
+		FontScale:          DefaultFontScale,
+		AutoCheckUpdates:   true,
+		AutoSave:           false,
 	}
 }
 

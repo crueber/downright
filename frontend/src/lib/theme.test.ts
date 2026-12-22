@@ -12,6 +12,7 @@ describe('theme defaults and sanitizers', () => {
     expect(DEFAULT_SETTINGS.remoteImages).toBe(false);
     expect(DEFAULT_SETTINGS.rawHtml).toBe('escaped');
     expect(DEFAULT_SETTINGS.theme).toBe('alabaster');
+    expect(DEFAULT_SETTINGS.scrollAcceleration).toBe(true);
   });
 
   it('accepts safe CSS token values and rejects scriptable constructs', () => {
