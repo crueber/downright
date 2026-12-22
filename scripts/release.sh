@@ -103,12 +103,28 @@ for arch in amd64 arm64; do
   rm -f bin/release/downright.exe
 done
 
-echo "==> Packaging Linux .tar.gz, .deb, .rpm, and AppImage"
+echo "==> Packaging Linux .tar.gz, desktop installer .tar.gz, .deb, .rpm, .pkg.tar.zst, and AppImage"
 for arch in amd64 arm64; do
   bin="bin/release/downright-linux-${arch}"
   cp "$bin" bin/release/downright
   tar -czf "dist/Downright-${VERSION}-linux-${arch}.tar.gz" -C "${ROOT_ABS}/bin/release" downright
   rm -f bin/release/downright
+
+  desktop_stage="bin/release/desktop-${arch}"
+  rm -rf "$desktop_stage"
+  mkdir -p \
+    "${desktop_stage}/icons/hicolor/scalable/apps" \
+    "${desktop_stage}/icons/hicolor/256x256/apps" \
+    "${desktop_stage}/icons/hicolor/512x512/apps"
+  install -m 0755 "$bin" "${desktop_stage}/downright"
+  install -m 0644 packaging/linux/downright.desktop "${desktop_stage}/downright.desktop"
+  install -m 0755 scripts/install-desktop.sh "${desktop_stage}/install-desktop.sh"
+  install -m 0644 LICENSE "${desktop_stage}/LICENSE"
+  install -m 0644 assets/brand/icon.svg "${desktop_stage}/icons/hicolor/scalable/apps/downright.svg"
+  install -m 0644 assets/brand/icon-256.png "${desktop_stage}/icons/hicolor/256x256/apps/downright.png"
+  install -m 0644 assets/brand/icon-512.png "${desktop_stage}/icons/hicolor/512x512/apps/downright.png"
+  tar -czf "dist/Downright-${VERSION}-linux-${arch}-desktop-installer.tar.gz" -C "${ROOT_ABS}/${desktop_stage}" .
+  rm -rf "$desktop_stage"
 
   nfpm_cfg="bin/release/nfpm-${arch}.yaml"
   sed -e "s|\${NFPM_ARCH}|${arch}|g" \
@@ -117,6 +133,7 @@ for arch in amd64 arm64; do
       packaging/linux/nfpm.yaml > "$nfpm_cfg"
   nfpm package --config "$nfpm_cfg" --packager deb --target "dist/Downright-${VERSION}-linux-${arch}.deb"
   nfpm package --config "$nfpm_cfg" --packager rpm --target "dist/Downright-${VERSION}-linux-${arch}.rpm"
+  nfpm package --config "$nfpm_cfg" --packager archlinux --target "dist/Downright-${VERSION}-linux-${arch}.pkg.tar.zst"
   rm -f "$nfpm_cfg"
   bash packaging/linux/build-appimage.sh "$bin" "$arch" "dist/Downright-${VERSION}-linux-${arch}.AppImage"
 done

@@ -70,8 +70,21 @@ Most Markdown apps launch a heavyweight browser runtime that stalls opening a 40
 
 Pre-built binaries and installers are published on [GitHub Releases](https://github.com/crueber/downright/releases/latest) alongside `SHA256SUMS` and per-artifact Ed25519 `.sig` sidecars (each signing the artifact's SHA-256 digest):
 
+- **Linux / Omarchy desktop (no AUR required):** One-line user installer (downloads the latest desktop bundle via redirect, verifies `SHA256SUMS`, installs into `~/.local/bin` + hicolor icons, and writes `~/.local/share/applications/downright.desktop` with an absolute `Exec=` path so Omarchy's Walker launcher `Super + Space` finds it immediately):
+
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/crueber/downright/main/scripts/install-desktop.sh | sh
+  ```
+
+  Uninstall anytime (keeps user config and Markdown files): `curl -fsSL https://raw.githubusercontent.com/crueber/downright/main/scripts/install-desktop.sh | sh -s -- --uninstall`.
+
+- **Linux native packages (`amd64` / `arm64`, runtime: `gtk3` + `webkit2gtk-4.1`):**
+  - **Arch / Omarchy:** `sudo pacman -U Downright-<ver>-linux-<arch>.pkg.tar.zst`
+  - **Debian / Ubuntu:** `sudo apt install ./Downright-<ver>-linux-<arch>.deb`
+  - **Fedora / RHEL:** `sudo dnf install ./Downright-<ver>-linux-<arch>.rpm`
+  - **Portable desktop:** `.AppImage` or `Downright-<ver>-linux-<arch>-desktop-installer.tar.gz` (bundles binary, `.desktop`, icons, and `install-desktop.sh`)
+  - **Headless CLI / self-updater archive:** `Downright-<ver>-linux-<arch>.tar.gz` (single binary only — separate from `-desktop-installer.tar.gz` so desktop vs. CLI downloads do not collide)
 - **macOS (`arm64` / `amd64`):** `.dmg` disk image or `.zip` archive (self-signed ad-hoc bundle; see [docs/OPERATIONS.md](docs/OPERATIONS.md) for Gatekeeper first-launch clearance).
-- **Linux (`amd64` / `arm64`):** `.deb`, `.rpm`, `.AppImage`, or `.tar.gz` (`gtk3` + `webkit2gtk-4.1`).
 - **Windows (`amd64` / `arm64`):** NSIS `setup.exe` installer or portable `.zip`.
 
 Open any file or set Downright as your default `.md` handler from **Settings** (`Cmd/Ctrl+,`) or directly from the terminal:

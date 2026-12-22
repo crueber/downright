@@ -273,8 +273,9 @@ func (c *Client) SetOnQuit(fn func()) {
 
 // MatchReleaseAsset selects the self-updatable single-entry archive for the running platform:
 // .zip on macOS and Windows (skipping .dmg and -setup.exe installers) and .tar.gz on Linux
-// (skipping .deb, .rpm, and -appdir.tar.gz). Falls back to github.DefaultAssetMatcher when
-// no archive extension matches (e.g. test fixtures).
+// (skipping .deb, .rpm, .pkg.tar.zst, -desktop-installer.tar.gz, -desktop.tar.gz, and
+// -appdir.tar.gz). Falls back to github.DefaultAssetMatcher when no archive extension matches
+// (e.g. test fixtures).
 func MatchReleaseAsset(req wailsupdater.CheckRequest, assets []github.ReleaseAsset) int {
 	plat := strings.ToLower(strings.TrimSpace(req.Platform))
 	arch := strings.ToLower(strings.TrimSpace(req.Arch))
@@ -310,8 +311,8 @@ func MatchReleaseAsset(req wailsupdater.CheckRequest, assets []github.ReleaseAss
 
 func isSkippedInstallerOrSidecar(lower string) bool {
 	for _, suf := range []string{
-		".sig", ".asc", ".dmg", ".deb", ".rpm",
-		"-setup.exe", "-appdir.tar.gz",
+		".sig", ".asc", ".dmg", ".deb", ".rpm", ".pkg.tar.zst",
+		"-setup.exe", "-appdir.tar.gz", "-desktop.tar.gz",
 		".sha256", ".sha512", ".sums", ".checksum", ".checksums",
 	} {
 		if strings.HasSuffix(lower, suf) {

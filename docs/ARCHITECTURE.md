@@ -92,7 +92,7 @@ User-defined themes follow a versioned `v1` schema stored in `os.UserConfigDir()
 
 - **macOS:** `Info.plist` declares `CFBundleDocumentTypes` (`public.plain-text`, `net.daringfireball.markdown`, `.md`, `.markdown`, `.mdown`, `.mkd`) and handles `application:openFile:` / Wails `OnFileOpen` events for Finder double-clicks and drag-to-dock.
 - **Windows:** NSIS installer registers `HKCU\Software\Classes\.md` (and `.markdown`) with a `Downright.Markdown` ProgID and `OpenWithProgids` entry, passing `%1` on launch and forwarding to an existing instance via single-instance IPC when active.
-- **Linux:** `.desktop` entry declares `MimeType=text/markdown;text/x-markdown;` and `%U` argument handling for `.deb`, `.rpm`, and `.AppImage` packages.
+- **Linux:** `.desktop` entry declares `MimeType=text/markdown;text/x-markdown;`, search `Keywords=`, `StartupWMClass=downright`, and `%F` argument handling with bundled `hicolor` SVG + 256×256 / 512×512 PNG icons and `postinstall.sh` cache refreshes across `.pkg.tar.zst` (Arch/Omarchy), `.deb`, `.rpm`, and `.AppImage` packages. For no-AUR user installs, `scripts/install-desktop.sh` (also bundled in `Downright-<ver>-linux-<arch>-desktop-installer.tar.gz`, separate from the single-binary CLI/updater `.tar.gz`) writes `~/.local/share/applications/downright.desktop` with an absolute `Exec=` path so Walker (`Super + Space`) and other launchers find it immediately.
 
 ## 7. Ed25519 Auto-Updater
 

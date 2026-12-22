@@ -23,12 +23,16 @@ func BuildDesktopEntry(execPath string) string {
 		"[Desktop Entry]",
 		"Type=Application",
 		"Name=Downright",
-		"Comment=Native Markdown viewer and editor",
+		"GenericName=Markdown Viewer and Editor",
+		"Comment=Snappy offline Markdown viewer and editor",
+		"Keywords=markdown;md;viewer;editor;notes;preview;docs;documentation;writing;prose;split;",
 		fmt.Sprintf(`Exec="%s" %%F`, escaped),
 		"Icon=downright",
 		"Terminal=false",
-		"Categories=Utility;TextEditor;",
+		"Categories=Utility;TextEditor;Office;",
 		"MimeType=" + mimes,
+		"StartupNotify=true",
+		"StartupWMClass=downright",
 		"",
 	}, "\n")
 }
@@ -145,7 +149,7 @@ func UpsertMimeAppsDefault(content, desktopID string, mimeTypes []string) string
 	return strings.Join(out, "\n") + "\n"
 }
 
-// InstallDesktopIcons installs Downright's scalable SVG and 256x256 PNG icons
+// InstallDesktopIcons installs Downright's scalable SVG, 256x256 PNG, and 512x512 PNG icons
 // into XDG hicolor icon theme directories beneath dataHome.
 func InstallDesktopIcons(dataHome string) error {
 	icons := []struct {
@@ -154,6 +158,7 @@ func InstallDesktopIcons(dataHome string) error {
 	}{
 		{filepath.Join("icons", "hicolor", "scalable", "apps", "downright.svg"), brand.IconSVG},
 		{filepath.Join("icons", "hicolor", "256x256", "apps", "downright.png"), brand.Icon256PNG},
+		{filepath.Join("icons", "hicolor", "512x512", "apps", "downright.png"), brand.Icon512PNG},
 	}
 	for _, ic := range icons {
 		if err := writeFileAtomic(filepath.Join(dataHome, ic.rel), ic.data, 0o644); err != nil {

@@ -41,8 +41,10 @@ function expectedArtifacts(version) {
   for (const arch of ['amd64', 'arm64']) {
     names.push(
       `Downright-${version}-linux-${arch}.tar.gz`,
+      `Downright-${version}-linux-${arch}-desktop-installer.tar.gz`,
       `Downright-${version}-linux-${arch}.deb`,
       `Downright-${version}-linux-${arch}.rpm`,
+      `Downright-${version}-linux-${arch}.pkg.tar.zst`,
       `Downright-${version}-linux-${arch}.AppImage`
     );
   }
@@ -80,7 +82,7 @@ test('verify-release accepts the exact signed artifact matrix', async () => {
       DOWNRIGHT_UPDATE_PUBKEY_HEX: pubHex,
     });
     assert.equal(res.code, 0, res.stderr);
-    assert.match(res.stdout, /verified 16 artifacts/);
+    assert.match(res.stdout, /verified 20 artifacts/);
   } finally {
     fs.rmSync(dist, { recursive: true, force: true });
   }
@@ -260,6 +262,85 @@ test('build-dmg.sh checks UDIF koly signature at EOF-512 rather than EOF-4', asy
     });
     assert.equal(goodRes.code, 0, goodRes.stderr);
     assert.match(goodRes.stdout, /Created /);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('install-desktop.sh installs, verifies SHA256SUMS, and uninstalls cleanly while preserving user config', async () => {
+  const installerScript = path.join(ROOT, 'scripts', 'install-desktop.sh');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dr-install-desktop-'));
+  try {
+    const fakeHome = path.join(tmp, 'home with space');
+    const configDir = path.join(fakeHome, '.config', 'downright');
+    fs.mkdirSync(configDir, { recursive: true });
+    const configFile = path.join(configDir, 'config.toml');
+    fs.writeFileSync(configFile, 'theme = "charcoal"\n');
+
+    const bundleDir = path.join(tmp, 'bundle');
+    fs.mkdirSync(path.join(bundleDir, 'icons', 'hicolor', 'scalable', 'apps'), { recursive: true });
+    fs.mkdirSync(path.join(bundleDir, 'icons', 'hicolor', '256x256', 'apps'), { recursive: true });
+    fs.mkdirSync(path.join(bundleDir, 'icons', 'hicolor', '512x512', 'apps'), { recursive: true });
+    fs.writeFileSync(path.join(bundleDir, 'downright'), '#!/bin/sh\necho ok\n', { mode: 0o755 });
+    fs.copyFileSync(path.join(ROOT, 'packaging', 'linux', 'downright.desktop'), path.join(bundleDir, 'downright.desktop'));
+    fs.copyFileSync(installerScript, path.join(bundleDir, 'install-desktop.sh'));
+    fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(bundleDir, 'LICENSE'));
+    fs.copyFileSync(path.join(ROOT, 'assets', 'brand', 'icon.svg'), path.join(bundleDir, 'icons', 'hicolor', 'scalable', 'apps', 'downright.svg'));
+    fs.copyFileSync(path.join(ROOT, 'assets', 'brand', 'icon-256.png'), path.join(bundleDir, 'icons', 'hicolor', '256x256', 'apps', 'downright.png'));
+    fs.copyFileSync(path.join(ROOT, 'assets', 'brand', 'icon-512.png'), path.join(bundleDir, 'icons', 'hicolor', '512x512', 'apps', 'downright.png'));
+
+    const archiveName = 'Downright-9.9.9-linux-amd64-desktop-installer.tar.gz';
+    const archivePath = path.join(tmp, archiveName);
+    await execFileAsync('tar', ['-czf', archivePath, '-C', bundleDir, '.']);
+
+    const goodDigest = sha256Hex(fs.readFileSync(archivePath));
+    const goodSums = path.join(tmp, 'SHA256SUMS');
+    fs.writeFileSync(goodSums, `${goodDigest}  ${archiveName}\n`);
+
+    const badSums = path.join(tmp, 'SHA256SUMS.bad');
+    fs.writeFileSync(badSums, `${'0'.repeat(64)}  ${archiveName}\n`);
+
+    const env = {
+      ...process.env,
+      HOME: fakeHome,
+      XDG_DATA_HOME: path.join(fakeHome, '.local', 'share'),
+      XDG_CONFIG_HOME: path.join(fakeHome, '.config'),
+    };
+    const runSh = (args) =>
+      execFileAsync('sh', [installerScript, ...args], { cwd: ROOT, env })
+        .then(({ stdout, stderr }) => ({ code: 0, stdout, stderr }))
+        .catch((err) => ({ code: typeof err.code === 'number' ? err.code : 1, stdout: err.stdout || '', stderr: err.stderr || '' }));
+
+    const badRes = await runSh(['--from-archive', archivePath, '--checksums', badSums]);
+    assert.notEqual(badRes.code, 0);
+    assert.match(badRes.stderr, /SHA-256 verification failed/i);
+
+    const installRes = await runSh(['--from-archive', archivePath, '--checksums', goodSums]);
+    assert.equal(installRes.code, 0, installRes.stderr);
+
+    const binPath = path.join(fakeHome, '.local', 'bin', 'downright');
+    const desktopPath = path.join(fakeHome, '.local', 'share', 'applications', 'downright.desktop');
+    const svgPath = path.join(fakeHome, '.local', 'share', 'icons', 'hicolor', 'scalable', 'apps', 'downright.svg');
+    const png256Path = path.join(fakeHome, '.local', 'share', 'icons', 'hicolor', '256x256', 'apps', 'downright.png');
+    const png512Path = path.join(fakeHome, '.local', 'share', 'icons', 'hicolor', '512x512', 'apps', 'downright.png');
+
+    assert.equal(fs.statSync(binPath).mode & 0o111, 0o111, 'installed binary must be executable');
+    const desktop = fs.readFileSync(desktopPath, 'utf8');
+    assert.match(desktop, new RegExp(`^Exec="${binPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}" %F$`, 'm'));
+    assert.match(desktop, /^Keywords=.*markdown;/m);
+    assert.match(desktop, /^StartupWMClass=downright$/m);
+    assert.ok(fs.existsSync(svgPath));
+    assert.ok(fs.existsSync(png256Path));
+    assert.ok(fs.existsSync(png512Path));
+
+    const uninstallRes = await runSh(['--uninstall']);
+    assert.equal(uninstallRes.code, 0, uninstallRes.stderr);
+    assert.ok(!fs.existsSync(binPath));
+    assert.ok(!fs.existsSync(desktopPath));
+    assert.ok(!fs.existsSync(svgPath));
+    assert.ok(!fs.existsSync(png256Path));
+    assert.ok(!fs.existsSync(png512Path));
+    assert.equal(fs.readFileSync(configFile, 'utf8'), 'theme = "charcoal"\n');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

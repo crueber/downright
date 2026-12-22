@@ -1,7 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=Downright
+GenericName=Markdown Viewer and Editor
 Comment=Snappy offline Markdown viewer and editor
+Keywords=markdown;md;viewer;editor;notes;preview;docs;documentation;writing;prose;split;
 Exec=downright %F
 Icon=downright
 Terminal=false

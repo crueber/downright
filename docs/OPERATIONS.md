@@ -15,8 +15,27 @@ Each release artifact also has a detached Ed25519 signature sidecar named `<arti
 | Platform | Artifact | Install Location |
 |---|---|---|
 | macOS (Apple Silicon / Intel) | `Downright-<version>-darwin-*.dmg` | Drag `Downright.app` to `/Applications` |
-| Windows (x64) | `Downright-<version>-windows-amd64-setup.exe` | Run NSIS installer (per-user install supported) |
-| Linux (x64 / ARM64) | `.AppImage`, `.deb`, or `.rpm` | `dpkg -i`, `rpm -i`, or `chmod +x *.AppImage` |
+| Windows (x64 / ARM64) | `Downright-<version>-windows-*-setup.exe` | Run NSIS installer (per-user install supported) |
+| Linux / Omarchy (user install) | `install-desktop.sh` / `Downright-<version>-linux-*-desktop-installer.tar.gz` | `~/.local/bin`, `~/.local/share/icons/hicolor`, `~/.local/share/applications/downright.desktop` |
+| Linux (Arch / Omarchy) | `Downright-<version>-linux-*.pkg.tar.zst` | `sudo pacman -U Downright-<version>-linux-<arch>.pkg.tar.zst` |
+| Linux (Debian / Ubuntu) | `Downright-<version>-linux-*.deb` | `sudo apt install ./Downright-<version>-linux-<arch>.deb` |
+| Linux (Fedora / RHEL) | `Downright-<version>-linux-*.rpm` | `sudo dnf install ./Downright-<version>-linux-<arch>.rpm` |
+| Linux (portable desktop) | `Downright-<version>-linux-*.AppImage` | `chmod +x *.AppImage` |
+| Linux (CLI / self-updater) | `Downright-<version>-linux-*.tar.gz` | Single binary only (kept separate from `-desktop-installer.tar.gz`) |
+
+### Linux / Omarchy Desktop Install (no AUR required)
+
+Install Downright for the current user so it appears immediately in Omarchy's Walker launcher (`Super + Space`) and other freedesktop launchers:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/crueber/downright/main/scripts/install-desktop.sh | sh
+```
+
+The installer resolves the latest release tag via GitHub's HTTP redirect (never the rate-limited API), verifies `SHA256SUMS`, installs the binary to `~/.local/bin/downright` plus scalable SVG and 256×256 / 512×512 PNG icons into `~/.local/share/icons/hicolor`, writes `~/.local/share/applications/downright.desktop` with an **absolute `Exec=` path** (so GUI launchers work even if `~/.local/bin` is absent from GUI `PATH`), refreshes desktop/icon caches, and checks for `gtk3` + `webkit2gtk-4.1` with distro-specific install hints if missing.
+
+- **Offline / downloaded archive:** `sh scripts/install-desktop.sh --from-archive Downright-<version>-linux-<arch>-desktop-installer.tar.gz --checksums SHA256SUMS`
+- **Uninstall (keeps `~/.config/downright` and `.md` files):** `curl -fsSL https://raw.githubusercontent.com/crueber/downright/main/scripts/install-desktop.sh | sh -s -- --uninstall`
+- **Native system packages:** `sudo pacman -U Downright-<version>-linux-<arch>.pkg.tar.zst`, `sudo apt install ./Downright-<version>-linux-<arch>.deb`, or `sudo dnf install ./Downright-<version>-linux-<arch>.rpm` (each declares `gtk3`/`webkit2gtk-4.1`/`hicolor-icon-theme` dependencies and refreshes desktop/icon caches automatically).
 
 ## 2. Self-Signed First-Run Steps (macOS & Windows)
 

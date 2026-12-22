@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-22
+
+### Added
+- **No-AUR Linux/Omarchy desktop installer & native Arch package:** Added POSIX `scripts/install-desktop.sh` (also bundled in `Downright-<ver>-linux-<arch>-desktop-installer.tar.gz`, kept separate from the single-entry CLI/updater `.tar.gz`), which resolves the latest GitHub release via redirect, verifies `SHA256SUMS`, installs into `~/.local/bin` + `hicolor` SVG/256/512 PNG icons, writes `~/.local/share/applications/downright.desktop` with an absolute `Exec=` path and Walker search `Keywords=`, refreshes desktop/icon caches, checks `gtk3`/`webkit2gtk-4.1` with distro hints, and supports `--uninstall` while preserving user config and Markdown files. Added native Arch `.pkg.tar.zst` packaging alongside `.deb` and `.rpm` in `nfpm.yaml` (with `gtk3`, `webkit2gtk-4.1`, `hicolor-icon-theme`, and `postinstall.sh` cache refresh), expanded release verification to the exact 20-artifact matrix, and updated `README.md`, `docs/OPERATIONS.md`, `docs/ARCHITECTURE.md`, and `site/index.html`.
+
 ## [0.3.5] - 2026-12-22
 
 ### Added

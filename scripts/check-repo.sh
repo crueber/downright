@@ -50,6 +50,10 @@ required_files=(
   scripts/release.sh
   scripts/verify-release.sh
   scripts/windows-metadata.sh
+  scripts/install-desktop.sh
+  packaging/linux/downright.desktop
+  packaging/linux/nfpm.yaml
+  packaging/linux/postinstall.sh
 )
 for f in "${required_files[@]}"; do
   need "$f"
@@ -119,6 +123,7 @@ fi
 
 if [ -f scripts/release-tools.test.mjs ]; then
   [ -x scripts/verify-release.sh ] || fail "scripts/verify-release.sh must be executable"
+  [ -x scripts/install-desktop.sh ] || fail "scripts/install-desktop.sh must be executable"
   node --test scripts/release-tools.test.mjs || fail "release tooling tests failed"
 fi
 

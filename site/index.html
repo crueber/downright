@@ -273,14 +273,27 @@
             <p>Universal / Apple Silicon &amp; Intel <code>.dmg</code> and <code>.zip</code> builds using native WKWebView and pure-Go Launch Services integration.</p>
           </article>
           <article class="feature-card">
-            <h3>Linux</h3>
-            <p><code>.deb</code>, <code>.rpm</code>, AppImage, and <code>.tar.gz</code> bundles targeting GTK 3 + WebKit2GTK 4.1 with <code>xdg-mime</code> desktop association support.</p>
+            <h3>Linux &amp; Omarchy</h3>
+            <p>No-AUR user installer (<code>install-desktop.sh</code>), native <code>.pkg.tar.zst</code> (Arch/Omarchy), <code>.deb</code>, <code>.rpm</code>, AppImage, and <code>-desktop-installer.tar.gz</code> desktop bundles targeting GTK 3 + WebKit2GTK 4.1 with <code>hicolor</code> icons and Walker search keywords. Single-binary CLI/updater archives (<code>Downright-*-linux-*.tar.gz</code>) stay separate so downloads do not collide.</p>
           </article>
           <article class="feature-card">
             <h3>Windows</h3>
             <p>NSIS <code>setup.exe</code> installer and portable archive running on WebView2 with clean <code>HKCU</code> ProgID registration.</p>
           </article>
         </div>
+
+        <article class="feature-card" style="margin-top: 18px;">
+          <h3>Linux / Omarchy quick install (no AUR required)</h3>
+          <p>Downloads the latest desktop bundle via GitHub redirect, verifies <code>SHA256SUMS</code>, installs into <code>~/.local/bin</code> + <code>hicolor</code> icons, and writes an absolute <code>Exec=</code> desktop entry so Walker (<code>Super + Space</code>) finds Downright immediately.</p>
+          <pre class="cli-block"><code># One-line user install (uninstall with: ... | sh -s -- --uninstall)
+curl -fsSL https://raw.githubusercontent.com/crueber/downright/main/scripts/install-desktop.sh | sh
+
+# Or install native system packages from Releases
+sudo pacman -U Downright-&lt;ver&gt;-linux-&lt;arch&gt;.pkg.tar.zst   # Arch / Omarchy
+sudo apt install ./Downright-&lt;ver&gt;-linux-&lt;arch&gt;.deb        # Debian / Ubuntu
+sudo dnf install ./Downright-&lt;ver&gt;-linux-&lt;arch&gt;.rpm        # Fedora / RHEL</code></pre>
+          <p style="margin: 4px 0 0; font-size: 14px;"><a href="https://github.com/crueber/downright/releases/latest" target="_blank" rel="noopener">Browse latest release packages &rarr;</a></p>
+        </article>
 
         <div class="download-note">
           <strong>Self-signed builds &amp; Ed25519 updates:</strong> Public installers use self-signed OS packaging on first install and verify subsequent in-app upgrades via offline Ed25519 signatures over artifact SHA-256 digests against GitHub Releases.

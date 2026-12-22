@@ -21,6 +21,12 @@ func TestBuildDesktopEntry(t *testing.T) {
 	if !strings.Contains(entry, `Exec="/opt/Downright App/downright\$bin" %F`) {
 		t.Fatalf("unexpected Exec line in desktop entry:\n%s", entry)
 	}
+	if !strings.Contains(entry, "Keywords=") || !strings.Contains(entry, "markdown;") {
+		t.Fatalf("missing Keywords= line in desktop entry:\n%s", entry)
+	}
+	if !strings.Contains(entry, "StartupWMClass=downright\n") {
+		t.Fatalf("missing StartupWMClass=downright line in desktop entry:\n%s", entry)
+	}
 	if !strings.Contains(entry, "MimeType=text/markdown;text/x-markdown;") {
 		t.Fatalf("missing MimeType line in desktop entry:\n%s", entry)
 	}
@@ -110,5 +116,11 @@ func TestInstallDesktopIcons(t *testing.T) {
 	pngData, err := os.ReadFile(pngPath)
 	if err != nil || len(pngData) < 8 || !bytes.HasPrefix(pngData, []byte("\x89PNG\r\n\x1a\n")) {
 		t.Fatalf("expected valid PNG at %s: err=%v", pngPath, err)
+	}
+
+	png512Path := filepath.Join(dir, "icons", "hicolor", "512x512", "apps", "downright.png")
+	png512Data, err := os.ReadFile(png512Path)
+	if err != nil || len(png512Data) < 8 || !bytes.HasPrefix(png512Data, []byte("\x89PNG\r\n\x1a\n")) {
+		t.Fatalf("expected valid 512x512 PNG at %s: err=%v", png512Path, err)
 	}
 }

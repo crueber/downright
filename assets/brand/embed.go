@@ -12,6 +12,11 @@ var IconPNG []byte
 //go:embed icon-256.png
 var Icon256PNG []byte
 
+// Icon512PNG is the 512x512 transparent PNG application icon used for desktop icon themes.
+//
+//go:embed icon-512.png
+var Icon512PNG []byte
+
 // IconSVG is the scalable vector master icon used for Linux hicolor scalable desktop entries.
 //
 //go:embed icon.svg

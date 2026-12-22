@@ -8,15 +8,29 @@ maintainer: "Christopher Rueber <https://github.com/crueber/downright>"
 description: "Snappy offline Markdown viewer and editor"
 homepage: "https://github.com/crueber/downright"
 license: "MIT"
+scripts:
+  postinstall: "packaging/linux/postinstall.sh"
+  postremove: "packaging/linux/postinstall.sh"
 overrides:
   deb:
     depends:
       - libgtk-3-0
       - libwebkit2gtk-4.1-0
+      - hicolor-icon-theme
   rpm:
     depends:
       - gtk3
       - webkit2gtk4.1
+      - hicolor-icon-theme
+  archlinux:
+    depends:
+      - gtk3
+      - webkit2gtk-4.1
+      - hicolor-icon-theme
+archlinux:
+  packager: "Christopher Rueber <https://github.com/crueber/downright>"
+  scripts:
+    postupgrade: "packaging/linux/postinstall.sh"
 contents:
   - src: "${NFPM_BIN}"
     dst: "/usr/bin/downright"

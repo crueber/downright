@@ -36,8 +36,10 @@ done
 for arch in amd64 arm64; do
   expected_artifacts+=(
     "Downright-${VERSION}-linux-${arch}.tar.gz"
+    "Downright-${VERSION}-linux-${arch}-desktop-installer.tar.gz"
     "Downright-${VERSION}-linux-${arch}.deb"
     "Downright-${VERSION}-linux-${arch}.rpm"
+    "Downright-${VERSION}-linux-${arch}.pkg.tar.zst"
     "Downright-${VERSION}-linux-${arch}.AppImage"
   )
 done

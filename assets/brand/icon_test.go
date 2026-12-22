@@ -222,11 +222,48 @@ func TestLinuxIconPackagingWiring(t *testing.T) {
 		"libwebkit2gtk-4.1-0",
 		"gtk3",
 		"webkit2gtk4.1",
+		"webkit2gtk-4.1",
+		"hicolor-icon-theme",
+		"archlinux:",
+		"postinstall.sh",
+		"postupgrade:",
 		"overrides:",
 	} {
 		if !strings.Contains(nfpm, want) {
 			t.Fatalf("nfpm.yaml missing packaging metadata %s", want)
 		}
+	}
+
+	desktopBytes, err := os.ReadFile(filepath.Join("..", "..", "packaging", "linux", "downright.desktop"))
+	if err != nil {
+		t.Fatalf("read downright.desktop: %v", err)
+	}
+	desktop := string(desktopBytes)
+	for _, want := range []string{
+		"Keywords=",
+		"Icon=downright",
+		"StartupWMClass=downright",
+	} {
+		if !strings.Contains(desktop, want) {
+			t.Fatalf("downright.desktop missing %s", want)
+		}
+	}
+
+	postinstallBytes, err := os.ReadFile(filepath.Join("..", "..", "packaging", "linux", "postinstall.sh"))
+	if err != nil {
+		t.Fatalf("read postinstall.sh: %v", err)
+	}
+	postinstall := string(postinstallBytes)
+	for _, want := range []string{
+		"update-desktop-database",
+		"gtk-update-icon-cache",
+	} {
+		if !strings.Contains(postinstall, want) {
+			t.Fatalf("postinstall.sh missing %s", want)
+		}
+	}
+	if strings.Contains(postinstall, "exit") {
+		t.Fatalf("postinstall.sh must not call exit (pacman sources .INSTALL functions)")
 	}
 
 	appimageBytes, err := os.ReadFile(filepath.Join("..", "..", "packaging", "linux", "build-appimage.sh"))
